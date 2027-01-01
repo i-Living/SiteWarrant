@@ -310,6 +310,8 @@ infra/             docker-compose (Postgres with pgvector, fixture site) and dem
 scripts/           report_screenshot.py — the CI job that captures the report page
 .github/workflows/ ci.yml (gate, image build, report screenshot), eval.yml (weekly corpus run)
 docs/              PLAN.md (authoritative) and ENGINEERING_REPORT.md
+designs/           archived UI mockups: the three report-page directions considered before PR #28
+                   (`sitewarrant-web-redesign/`: README, PNGs, OpenPencil `.fig`)
 ```
 
 The API never audits: `POST /audits` writes a `queued` row with the id the caller gets, and
