@@ -13,24 +13,24 @@ Playwright capture, eight deterministic channels at three viewports, the rule en
 MCP fact server, eight budgeted agents behind the validator, the vision pass (`page_image`: `ui` and
 `ux` read the full screenshot of each viewport as an image), the deterministic chief layer, the eval
 runner over a frozen corpus, fixes with re-audits and a measured fix-acceptance run, and traces
-with a versioned cost estimate. Since 2026-11-15 the audit runs in a separate worker process off a
+with measured tokens. Since 2026-11-15 the audit runs in a separate worker process off a
 Postgres queue (§19): `POST /audits` only writes a `queued` row. `web/`
 is a closed Next.js interface: a ledger of audited hosts, one page per host, a list of current and
 recent runs (queued, running with its stage, finished), a run form that audits one page or walks the
 site's `sitemap.xml` (ten pages by default, fifty at most), a per-host dashboard of stored runs
-(severity trend, opened/closed, categories, cost; `web/app/sites/[host]/dashboard`), the stored
+(severity trend, opened/closed, categories, tokens; `web/app/sites/[host]/dashboard`), the stored
 report, and a login gate in `web/middleware.ts`. `infra/` brings up Postgres and a fixture site with ten planted defects,
 and `infra/demo.yml` runs the API and the worker on loopback.
 
 Still open, and the plan says so in each case:
 
-- a public URL for the demo stand — the route is decided (existing VPS, §17 decision 3а), the deploy
-  waits on the owner's domain and DNS;
-- element crops for the vision pass — deferred by §17 decision 5а until their cost is measured, so no
-  report claims anything it could only have seen in a crop. The full-viewport capture is in and
-  measured: `evals/audits/2026-11-14-fixture-vision.json` against `…-novision.json`;
-- UX scenarios, the GitHub PR integration, the dashboard and the multi-user product —
-  §19.3 lists each with what it needs before it can start.
+- element crops for the vision pass — deferred by §17 decision 5а, so no report claims anything it
+  could only have seen in a crop. The full-viewport capture is in and measured:
+  `evals/audits/2026-11-14-fixture-vision.json` against `…-novision.json`.
+
+SiteWarrant is a single-operator personal tool (PLAN §20, 2027-01-01): the login gate stays, user
+accounts and a multi-user product are not planned, and UX scenarios, the GitHub PR integration, the
+public API and the public demo stand were withdrawn.
 
 The audit of a public site at 50+ pages (§16.1) is done: `evals/surveys/2026-11-13-docs-python.json`,
 58 audited pages, two that timed out and stayed in the denominator as failures.
@@ -40,30 +40,28 @@ phase that makes them meaningful. Do not add a command to this file that has not
 
 ## Invariants
 
-- **Tokens are measured, money is estimated, and the report says which is which.** `tokens_in`,
-  `tokens_out` and `llm_calls` come from the provider's reply; `cost_estimate_usd` comes from
-  `pricing/pricing.yaml`. An unpriced model yields `None`, never `0.0`, and one unpriced agent makes
-  the audit total `None` rather than quietly smaller.
+- **Tokens are measured, and the report says so.** `tokens_in`, `tokens_out` and `llm_calls` come
+  from the provider's reply and are the only usage figures kept. No dollar estimate is computed or
+  stored; the legacy `cost_estimate_usd` columns stay for old rows and are never written.
 - **Usage totals are a SQL increment, never `+=` on a loaded row.** One audit can be attempted
   twice, and the two attempts can record their calls at the same time; reading the totals and writing
   the sum back loses one of them while both look recorded. `add_audit_usage` adds in the `UPDATE`
   (`tokens_in = tokens_in + …`), so the database evaluates the increment against the row it writes.
-- **A price version is recorded with the audit.** `audits.config.pricing_version` and
-  `llm_calls.cost_estimate_usd` mean an old run keeps its old prices; re-pricing is a migration, not
-  a side effect of editing a YAML file.
 - **A span that fails is still recorded.** `Tracer.span` marks `status="error"` with the message and
   re-raises: a trace that only shows successes is a marketing document.
-- **The cost ceiling stops agents, not audits.** `budget_exceeded` on an agent, the same status on
-  agents that never started, and the deterministic findings are still reported. `_cost_limit_in`
-  opens anyio's exception groups, because a ceiling hidden inside a group would be reported as
-  `failed`.
+- **The token ceiling stops agents, not audits.** `SITEWARRANT_AUDIT_TOKEN_LIMIT` (default 800 000
+  tokens, `tokens_in + tokens_out`) bounds the whole audit; `budget_exceeded` on an agent, the same
+  status on agents that never started, and the deterministic findings are still reported.
+  `_token_limit_in` opens anyio's exception groups, because a ceiling hidden inside a group would be
+  reported as `failed`.
 - **A prompt change is accepted on precision, not on enthusiasm.** `app/eval/gate.py` gates precision
   and the false-positive rate, refuses to compare different corpora, and defaults its tolerance to
   zero.
 - **Every route is closed except the login.** `web/middleware.ts` verifies an HMAC session cookie;
   only `/login` and `/auth/login` are public, and `/api/*` answers `401` without a session. The API
-  binds loopback, so the Next app is the only entry point. A future share link is an explicit
-  exception in the middleware, never a blanket path.
+  binds loopback, so the Next app is the only entry point. There is one operator and no user
+  accounts; a public share link is not planned, and any future exception would be an explicit entry
+  in the middleware, never a blanket path.
 
 - **A benchmark number is only as good as its denominator.** `app/eval/metrics.py` keeps counts next
   to ratios, and the run file stores the label set it was measured against, so a reader can redo the
@@ -180,8 +178,8 @@ These are not style preferences. Breaking one silently invalidates the published
    call creates a new version; every audit and eval run records it, and a recorded baseline is stale
    until it is re-run.
 5. **Numbers carry their basis.** Any published figure comes from a run artifact under `evals/runs/`
-   with a denominator and a date. A zero denominator yields `null`, not `0`. Cost is labelled an
-   estimate; tokens and call counts are measured.
+   with a denominator and a date. A zero denominator yields `null`, not `0`. Tokens and call counts
+   are measured.
 
 ## Commands
 
@@ -289,7 +287,7 @@ api/app/tools/     eight channels: http_probe, dom_probe, axe, contrast, respons
 api/app/lifecycle.py  the audit's status table: which moves exist, and which are refused
 api/app/worker.py  `sitewarrant-worker`: claims queued rows, renews the lease, recovers lost work
 api/app/compare.py two stored audits: comparability, closed/remaining/new, grouped by cause
-api/app/cli.py     the `sitewarrant` commands; telemetry.py and pricing.py sit beside it
+api/app/cli.py     the `sitewarrant` commands; telemetry.py sits beside it
 api/Dockerfile     the API image `infra/demo.yml` and CI build; the worker runs the same image
 api/migrations/    Alembic environment and revisions
 api/tests/         unit tests (math, thresholds, merge, validator, runner on cassettes),
@@ -305,7 +303,6 @@ benchmark/fixtures/  static site with ten planted defects, expected.json, robots
 benchmark/sites/     eight generated sites + their labels (never hand-edited)
 benchmark/generate.py  the only writer of benchmark/sites and dataset.json; `--check` re-digests
 evals/runs/          recorded eval runs; a number in the docs must name one of these files
-pricing/pricing.yaml  versioned price table; the audit stores the version it was priced with
 infra/             docker-compose (Postgres with pgvector, fixture site) and demo.yml (api + worker)
 scripts/           report_screenshot.py — the CI job that captures the report page
 .github/workflows/ ci.yml (gate, image build, report screenshot), eval.yml (weekly corpus run)
@@ -409,8 +406,6 @@ the repository does not grow by a copy of somebody's site.
 - **INP cannot be measured in a lab.** Use TBT as a proxy and say so in the report. Do not label TBT as INP.
 - **Duplicate findings are expected from agents.** Collapse them in the chief auditor, never suppress them
   inside an agent — silent suppression hides the recall loss.
-- **Flat LLM tariffs have no per-run bill.** Keep tokens, calls and wall time as the measured basis and
-  label the dollar figure as an estimate from the versioned price table.
 - **`page_key` normalisation decides the metrics.** Drop query and hash, strip the trailing slash. A change
   here silently changes precision and recall, so it is an "ask first" change.
 - **Raw `|` inside a code span breaks a Markdown table.** Escape it or write the expression without pipes;
@@ -623,7 +618,7 @@ the repository does not grow by a copy of somebody's site.
   `-m integration` alone returns the suite to six minutes and lets a corpus failure read as a broken
   fixture. Repeatability, self-description and "an eval writes no screenshot" share one test in
   `test_eval_corpus.py` for the same reason: a second site audited only for the payload or the disk
-  listing would pay the browser price again for a fact the run in hand already carries.
+  listing would repeat the browser work for a fact the run in hand already carries.
 - **The benchmark digest covers the markup, not only the labels.** `dataset_digest` hashes each
   site's page paths, the digest of every page's rendered text, and the labels planted in them; a
   manifest carrying a digest that does not match is refused. Labels alone would let two corpora with

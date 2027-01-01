@@ -3,14 +3,15 @@
 **Evidence-first website quality auditor.** It proves each finding with a measurement, ties symptoms
 to one root cause, and re-audits after the fix.
 
-> **Stage: phases P0–P7 have landed; one piece of work is deferred.** Discovery, eight deterministic
-> channels at three viewports, eight budgeted agents behind a validator, deterministic deduplication
-> and root causes with the Chief Auditor's narration, a vision pass that hands the `ui` and `ux`
-> auditors the full screenshot of each viewport, a frozen benchmark with published numbers, fixes with
-> re-audits, and traces with cost estimates all run. The open questions are answered and recorded in
-> PLAN §17; what is still missing is the public URL for `infra/demo.yml` (the owner's VPS and domain).
-> Element crops were deferred by the same decision that fixed the depth (PLAN §17, 5а) and are still
-> not built, so no report claims anything about a defect it could only have seen in a crop.
+> **Stage: phases P0–P7 have landed.** Discovery, eight deterministic channels at three viewports,
+> eight budgeted agents behind a validator, deterministic deduplication and root causes with the
+> Chief Auditor's narration, a vision pass that hands the `ui` and `ux` auditors the full screenshot
+> of each viewport, a frozen benchmark with published numbers, fixes with re-audits, and traces with
+> measured tokens all run. SiteWarrant is a single-operator personal tool (PLAN §20): the web
+> interface stays behind the operator login, and there are no user accounts, no public API and no
+> public stand. Element crops were deferred by the same decision that fixed the depth (PLAN §17, 5а)
+> and are still not built, so no report claims anything about a defect it could only have seen in a
+> crop.
 >
 > The numbers below come from stored runs under `evals/runs/`; a metric with no run behind it is
 > `null` and says so, never `0`.
@@ -74,13 +75,12 @@ Measured on a labelled benchmark of 8 sites and 104 pages. Definitions and the m
 | False positive rate | false positives / findings | `0.0000` — 0/80 |
 | Duplicate finding rate | findings repeating the same page, rule and element | `0.0000` — 0/88 |
 | Pages audited | pages in the benchmark run | 104 (8 sites; 80 planted defects, 24 clean pages) |
-| Audit cost per 100 pages | estimated cost for 100 pages, extrapolated from one priced page | `$3.69` — an estimate, `0.036854 × 100`, from one fixture page with two agents ([report §3](docs/ENGINEERING_REPORT.md)); the corpus itself ran without agents, so there is no median across sites |
 | Median audit duration | wall clock per audit | `3.05 s` per page — median of the run's 104 page durations, deterministic layer; the whole corpus took 318.7 s |
 | Fix acceptance rate | repairs that applied to the served source / repairs proposed | `1.0000` — 48/48, from `evals/runs/2026-11-15-fix-acceptance-sitemap-robots.json` (agent `sha256:2ce27c006a5f5bdd`, 474.7 s). A floor: the corpus is static, so a diff computed from the source it is applied to usually lands; what the run proves is that no repair was written that cannot be applied |
 | Regression-free fix rate | re-audits with no new finding at all / applied fixes | `1.0000` — 48/48 from the same run; every applied repair also closed the finding it was computed for (48/48), measured by re-auditing the patched page rather than by reading the diff |
 
-A zero denominator reports `null`, never `0`. Cost is an estimate from a versioned price table; tokens
-and call counts are the measured, tariff-independent values reported next to it.
+A zero denominator reports `null`, never `0`. Tokens and call counts are measured usage; no dollar
+estimate is kept.
 
 ## Scope of the MVP
 
@@ -95,7 +95,7 @@ Planned for 8 weeks of evening work, roughly 80 hours. That is an estimate, not 
 | P4 | 4–5 | chief auditor, root causes, web report | **done** (deterministic grouping, narrated clusters, CI screenshot) |
 | P5 | 5–6 | benchmark, gold labels, eval runner | **done** |
 | P6 | 6–7 | fixes and re-audit with diff | **done** |
-| P7 | 7–8 | tracing, cost accounting, demo, engineering report | **done, except the public demo stand** |
+| P7 | 7–8 | tracing, tokens, local demo, engineering report | **done** |
 
 **Not in the MVP:** accounts and billing, scanning behind authentication, opening pull requests in
 third-party repositories, mobile apps, browser extensions, PDF export, UI localisation.
@@ -190,8 +190,8 @@ Measured on 2026-11-15 against the fixture site, agent `sha256:2ce27c006a5f5bdd`
   is one root cause (`header`) with six symptoms from `responsive` and `a11y`, not unrelated
   findings: `summary.root_causes` is 1 and `duplicate_rate` is 0 on the deterministic run.
 - With `--agents a11y` and narration on, the report carries a `chief` row next to the agent's: one
-  model call, `tokens_in` 1146, `tokens_out` 863, `cost_estimate_usd` 0.001379 as an estimate, and the
-  root cause's `summary` is a sentence about the header instead of the measured sentence. When the
+  model call, `tokens_in` 1146, `tokens_out` 863, and the root cause's `summary` is a sentence about
+  the header instead of the measured sentence. When the
   reply names a number the cluster's facts do not contain, the measured sentence stays and the reason
   is in `summary.agents[chief].error`; `tests/integration/test_chief_audit.py` pins both. The run is
   stored as `evals/audits/2026-11-13-fixture-narrated.json`.
@@ -282,27 +282,24 @@ curl -s -X PATCH http://127.0.0.1:8000/schedules/<id> -H 'content-type: applicat
   -d '{"enabled": false}'
 ```
 
-## Traces and cost
+## Traces and tokens
 
 Every audit records one trace: `audit → page → agent → tool call → model call`, with
 OpenTelemetry's identifiers and a `trace.jsonl` artifact beside the report. The report's summary says
-which trace it was (`trace_id`), how many spans of each kind it holds, how many tokens the model
-actually used, and what those tokens would cost at the versioned price file:
+which trace it was (`trace_id`), how many spans of each kind it holds, and how many tokens the model
+actually used:
 
 ```json
-"tokens_in": 13991, "tokens_out": 1237, "llm_calls": 6,
-"cost_estimate_usd": 0.004682,
-"pricing": {"version": "2026-11-13", "basis": "list price ...", "unpriced_models": []}
+"tokens_in": 13991, "tokens_out": 1237, "llm_calls": 6
 ```
 
-Tokens and call counts are measured; `cost_estimate_usd` is an estimate from
-`pricing/pricing.yaml`, and the audit stores the price version it was measured with, so an old run is
-never silently re-priced. A model with no entry in that file gets `null`, never `0.0` — "not priced"
-and "free" are different claims. `SITEWARRANT_AUDIT_COST_LIMIT_USD` (default `0.25`) stops an agent
-that reaches the ceiling; it reports `budget_exceeded` instead of finishing the page.
+Tokens and call counts are measured from the provider's reply; no dollar estimate is computed or
+stored. The schema keeps two legacy `cost_estimate_usd` columns for old rows, and the report does not
+carry the field. `SITEWARRANT_AUDIT_TOKEN_LIMIT` (default `800000` tokens, input plus output) stops
+an agent that reaches the audit's ceiling; it reports `budget_exceeded` instead of finishing the page.
 
 The Chief Auditor's explanation of a cluster is one more model call, recorded as the `chief` row in
-`summary.agents` and in `llm_calls`, so its tokens and estimate sit next to the agents'. It explains
+`summary.agents` and in `llm_calls`, so its tokens sit next to the agents'. It explains
 groups that already exist and never re-groups them; a sentence that names a number the cluster's
 facts do not contain is dropped and the measured wording stays, which is why the report can show a
 plain sentence when the provider is unreachable. `SITEWARRANT_CHIEF_NARRATION=0` turns it off.
@@ -316,8 +313,8 @@ uv run sitewarrant prompt-check --baseline ../evals/runs/base.json --candidate .
 ## Demo
 
 `infra/demo.yml` runs Postgres, the API and the worker as one command, with the API bound to
-loopback; the public face is nginx in front of the Next app, which reaches the API over loopback (see
-[Deployment](#deployment)). An unauthenticated crawler should not answer on `0.0.0.0`.
+loopback; the Next app runs on the same host behind the operator login and reaches the API over
+loopback (see [Deployment](#deployment)). An unauthenticated crawler should not answer on `0.0.0.0`.
 
 ```bash
 POSTGRES_PASSWORD=change-me SITEWARRANT_LLM_API_KEY=... \
@@ -339,7 +336,7 @@ asks for a new one.
 
 The Next.js interface reads the same endpoints through a server-side rewrite: `/` groups the audited
 pages by host, `/sites/<host>` lists that host's pages with their latest results, `/sites/<host>/dashboard`
-plots the stored runs over time (severity, opened/closed, categories, cost) from
+plots the stored runs over time (severity, opened/closed, categories, tokens) from
 `GET /sites/<host>/history`, `/audits` polls the
 current and recent runs, `/audits/new` starts one. A run covers one page (`scope: "page"`, the
 default) or walks the site's `sitemap.xml` (`scope: "sitemap"`): the worker queues one ordinary page
@@ -351,15 +348,13 @@ The web app is closed: every route except `/login` needs a session. Set
 `SITEWARRANT_AUTH_LOGIN` and `SITEWARRANT_AUTH_PASSWORD` (the operator credentials) and
 `SITEWARRANT_AUTH_SECRET` (32+ random characters, signs the cookie) in `web/.env.local` or the
 environment; `/api/*` answers `401` without a valid session, and the API itself binds loopback, so the
-Next app is the only entry point. Public report links will live under `/share/<token>` and will be an
-explicit exception in `web/middleware.ts` — never a blanket path.
-
-Deployment on the existing VPS is the decided route (PLAN §17, decision 3а) and is not done: it needs
-the owner's domain and DNS. Until then `infra/demo.yml` is how the stack is checked, bound to loopback.
+Next app is the only entry point. There are no user accounts and no public links: the only public
+route is the login. `infra/demo.yml` is how the stack is checked locally, bound to loopback; the
+public demo stand was withdrawn on 2027-01-01 (PLAN §20).
 
 ## Deployment
 
-The target shape has one public entry point:
+The deployment shape has one entry point behind the operator login:
 
 ```
 client ──TLS──▶ nginx :443 ──▶ Next :3000 (127.0.0.1) ──▶ FastAPI :8000 (127.0.0.1)
@@ -565,10 +560,9 @@ for i in $(seq 1 6); do
 done
 ```
 
-Public report sharing is not implemented. When `/share/<token>` lands it must be an explicit entry
-in `PUBLIC_PATHS` in `web/middleware.ts`, read-only, and rate-limited in nginx; the API stays on
-loopback. This section is the target runbook, not a record of a deployed host: the stack has not run
-on a public URL yet (PLAN §17.3).
+Public report sharing is not planned (PLAN §20); the only public route is the login. This section is
+a runbook for a single-operator host, not a record of a deployed public stand: the stack is verified
+on loopback.
 
 ## Layout
 

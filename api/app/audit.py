@@ -28,8 +28,6 @@ from app.core.report import (
 )
 from app.core.urls import page_key
 from app.core.version import AUDIT_TOOLS, compute_agent_version
-from app.pricing import BASIS as PRICING_BASIS
-from app.pricing import Price, pricing, pricing_version
 from app.rules import corpus
 from app.rules.catalog import RULES
 from app.rules.engine import FindingDraft, NewObservation, draft_findings
@@ -54,14 +52,12 @@ class LeaseLost(RuntimeError):
     """Another worker owns this audit now: the run must stop writing, not finish the row."""
 
 
-def narration_summary(narration: NarrationCall, model: str, price: Price | None) -> AgentSummaryOut:
-    """The chief's model call in the per-agent table: tokens measured, cost an estimate."""
-    cost = None if price is None else price.cost(narration.tokens_in, narration.tokens_out)
+def narration_summary(narration: NarrationCall, model: str) -> AgentSummaryOut:
+    """The chief's model call in the per-agent table: measured tokens and calls."""
     return AgentSummaryOut(
         name="chief",
         status=narration.status,
         model=model,
-        cost_estimate_usd=cost,
         rejected=narration.rejected,
         llm_calls=narration.llm_calls,
         tokens_in=narration.tokens_in,
@@ -115,13 +111,13 @@ async def explain_causes(
 
 
 def narration_is_affordable(orchestration: OrchestrationResult, settings: Settings) -> bool:
-    """The cost ceiling bounds the whole audit, and narration is a model call inside it."""
-    ceiling = settings.audit_cost_limit_usd
+    """The token ceiling bounds the whole audit, and narration is a model call inside it."""
+    ceiling = settings.audit_token_limit
     if ceiling is None:
         return True
     if any(run.status == "budget_exceeded" for run in orchestration.runs):
         return False
-    spent = sum(run.cost_estimate_usd or 0.0 for run in orchestration.runs)
+    spent = sum(run.tokens_in + run.tokens_out for run in orchestration.runs)
     return spent < ceiling
 
 
@@ -416,8 +412,6 @@ def audit_config(
         "pages_limit": pages_limit,
         "robots": "ignored" if ignore_robots else "enforced",
         "agents": list(agents),
-        # The price file in force: an old audit must not be re-priced by new rates.
-        "pricing_version": pricing_version(),
     }
 
 
@@ -646,7 +640,6 @@ async def audit_page(
                             name=run.name,
                             status=run.status,
                             model=run.model,
-                            cost_estimate_usd=run.cost_estimate_usd,
                             findings=len(run.accepted),
                             rejected=len(run.rejected),
                             tool_calls=run.tool_calls,
@@ -687,15 +680,13 @@ async def audit_page(
             )
             if narration is not None:
                 chief = replace(chief, root_causes=narration.causes)
-                price = pricing().price_for(settings.llm_model)
-                agent_summaries.append(narration_summary(narration, settings.llm_model, price))
+                agent_summaries.append(narration_summary(narration, settings.llm_model))
                 await repo.save_llm_calls(
                     session,
                     audit_id=audit_id,
                     run=SimpleNamespace(name="chief", calls=narration.calls),
                     model=settings.llm_model,
                     trace_id=trace.trace_id,
-                    price=price,
                 )
             findings = chief.findings
             stored_causes = await repo.save_root_causes(
@@ -727,14 +718,6 @@ async def audit_page(
                 agents=agent_summaries,
                 root_causes=chief.root_causes,
                 duplicates_removed=chief.duplicates_removed,
-                pricing={
-                    "version": pricing_version(),
-                    "currency": pricing().currency,
-                    "basis": PRICING_BASIS,
-                    "unpriced_models": pricing().unpriced(
-                        sorted({agent.model for agent in agent_summaries if agent.model})
-                    ),
-                },
                 trace_id=trace.trace_id,
             )
             report_key = write_artifact(

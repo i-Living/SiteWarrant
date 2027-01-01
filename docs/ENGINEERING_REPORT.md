@@ -1,9 +1,8 @@
 # Engineering report
 
 Numbers in this file come from stored runs under `evals/runs/` and `evals/surveys/`, and from the
-audit database. Where a
-number is an estimate, the sentence says so; where a claim was not measured, the section says that
-instead of rounding it into existence.
+audit database. Where a claim was not measured, the section says that instead of rounding it into
+existence.
 
 ## 1. What the deterministic layer does on the benchmark
 
@@ -82,7 +81,7 @@ same 1.0/1.0 — the probe changes what a repair moves, not what an audit finds.
 
 Run `evals/surveys/2026-11-13-docs-python.json`, 2026-11-13, `sitewarrant survey
 https://docs.python.org/3/ --max-pages 60 --pages-per-template 50`, deterministic layer only (no
-agents, so `llm_calls: 0` and `cost_estimate_usd: 0.0`):
+agents, so `llm_calls: 0` and zero tokens):
 
 | metric | value |
 | --- | --- |
@@ -132,65 +131,57 @@ made findings better would show up in the benchmark; a model that only writes pr
 
 A benchmark comparison of two agent versions is now possible without new code: run `sitewarrant eval`
 twice and pass the two files to `sitewarrant prompt-check` or `sitewarrant eval --compare`. It has not
-been run, because each pass over the corpus with an agent costs about forty minutes of model time.
+been run, because each pass over the corpus with an agent takes about forty minutes of model time.
 
-## 4. Cost
+## 4. Tokens
 
-The deterministic layer costs nothing: no model call is made when `--agents` is absent, and the
-report says `llm_calls: 0`, `cost_estimate_usd: 0.0`.
-
-Amounts are priced from `pricing/pricing.yaml` (version `2026-11-13`, OpenCode Console list price:
-$0.30 per 1M input tokens, $1.20 per 1M output). The project runs on the Zen Go plan, which bills a
-subscription: the number is what these tokens would cost at list price, never an invoice line. The
-report carries that sentence in `summary.pricing.basis`.
+The deterministic layer makes no model call when `--agents` is absent, and the report says
+`llm_calls: 0`, `tokens_in: 0`, `tokens_out: 0`.
 
 Measured on the fixture page with `--agents seo,a11y` (2026-11-13, one page, three viewports,
 `agent_version sha256:668a9010f1b1e6d2`, trace `641332b1bfc4c8f8b99bc1e63cbee5b0`):
 
-| agent | status | model | findings | llm calls | tokens in | tokens out | cost, USD (estimate) |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| seo | ok | deepseek-v4.1-flash | 3 | 3 | 22 878 | 4 474 | 0.012232 |
-| a11y | ok | deepseek-v4.1-flash | 8 | 5 | 50 306 | 7 943 | 0.024622 |
-| **total** | completed | — | **25** (2 blocker, 19 major, 4 minor) | 8 | 73 184 | 12 417 | **0.036854** |
+| agent | status | model | findings | llm calls | tokens in | tokens out |
+| --- | --- | --- | --- | --- | --- | --- |
+| seo | ok | deepseek-v4.1-flash | 3 | 3 | 22 878 | 4 474 |
+| a11y | ok | deepseek-v4.1-flash | 8 | 5 | 50 306 | 7 943 |
+| **total** | completed | — | **25** (2 blocker, 19 major, 4 minor) | 8 | 73 184 | 12 417 |
 
-The same page without agents yields 14 findings and `llm_calls: 0`, `cost_estimate_usd: 0.0`: the
-deterministic layer is free, and every finding it loses by adding agents would be a finding the
-facts already proved.
+The same page without agents yields 14 findings and `llm_calls: 0`, `tokens_in: 0`, `tokens_out: 0`:
+the deterministic layer spends no tokens.
 
-The Chief Auditor's explanation is an additional model call, and it is billed like the others but costs
-a fraction of them. Run `evals/audits/2026-11-13-fixture-narrated.json` — the same fixture page with
-`--agents a11y` and narration on, agent `sha256:0a57261de95be73a` — carries a `chief` row: 1 call,
-1 146 tokens in, 863 out, `$0.001379` estimated, status `ok`, next to the accessibility agent's 6
-calls and `$0.028806`; the same audit records seven calls in total, not the eight the table above
-describes. The paragraph it produced names the header links and says what a visitor loses — and every
-number in it was checked against the cluster's facts before it was kept.
+The Chief Auditor's explanation of a cluster is an additional model call. Run
+`evals/audits/2026-11-13-fixture-narrated.json` — the same fixture page with `--agents a11y` and
+narration on, agent `sha256:0a57261de95be73a` — carries a `chief` row: 1 call, 1 146 tokens in, 863
+out, status `ok`, next to the accessibility agent's 6 calls; the same audit records seven calls in
+total, not the eight the table above describes. The paragraph it produced names the header links and
+says what a visitor loses — and every number in it was checked against the cluster's facts before it
+was kept.
 
-At list price this is **$3.69 per 100 pages** (`0.036854 × 100`), or about 16.5 minutes of wall time
-per page on this machine (135 s for the fixture page including three viewports and both agents). The
-ceiling `SITEWARRANT_AUDIT_COST_LIMIT_USD` defaults to `0.25` per audit, roughly seven pages of this
-profile, which is why a crawler run of 50+ pages needs the ceiling raised deliberately rather than
-discovered at the invoice.
+The audit's token ceiling is `SITEWARRANT_AUDIT_TOKEN_LIMIT` (default 800 000 tokens, input plus
+output, per audit): an agent that reaches it stops with `budget_exceeded`, and the remaining agents are
+marked as not started. The dollar estimate and the price table were removed on 2027-01-01 (PLAN §20);
+the measured tokens above are unchanged.
 
-The vision pass has its own line, and it was measured rather than estimated from token arithmetic. The
-`ui` agent on the fixture page was run twice under the same agent version (`sha256:0974495c97f1e7d5`):
-once with the three captures available and once with artifacts off, so `page_image` answered with its
-refusal. Run `evals/audits/2026-11-14-fixture-vision.json` against
+The vision pass has its own line, measured rather than estimated from token arithmetic. The `ui` agent
+on the fixture page was run twice under the same agent version (`sha256:0974495c97f1e7d5`): once with
+the three captures available and once with artifacts off, so `page_image` answered with its refusal.
+Run `evals/audits/2026-11-14-fixture-vision.json` against
 `evals/audits/2026-11-14-fixture-novision.json`:
 
-| ui agent, fixture page | llm calls | tool calls | tokens in | tokens out | cost, USD (estimate) |
-| --- | --- | --- | --- | --- | --- |
-| `page_image` refuses (artifacts off) | 4 | 7 | 33 535 | 702 | 0.010902 |
-| three full captures in the conversation | 5 | 8 | 48 102 | 1 534 | 0.016271 |
+| ui agent, fixture page | llm calls | tool calls | tokens in | tokens out |
+| --- | --- | --- | --- | --- |
+| `page_image` refuses (artifacts off) | 4 | 7 | 33 535 | 702 |
+| three full captures in the conversation | 5 | 8 | 48 102 | 1 534 |
 
-Looking at the page therefore costs about **+14 600 input tokens and +$0.0054 per page** on this
-profile — **+49 % of the `ui` agent's own estimate** ($0.010902 → $0.016271); the audit total with the
-chief call moves from $0.013480 to $0.018495, +37 %. It buys one extra model call as well as the three
-images, so the delta is not image tokens alone. The provider counts the images in `usage.prompt_tokens`
-and downsizes them before tokenising: a 1440×4000 capture measured 952 input tokens by itself, which is
-why the pass is affordable at all. On a deliberately tall scratch page (6000 px of text) the same agent
-called `page_image` once per viewport, filed `UI-SCREENSHOT-CLIPPED` for the two clipped captures with
-the screenshot observation as evidence, and wrote that visual review below the cap is impossible for
-that run — the behaviour the brief asks for.
+Looking at the page therefore adds **+14 567 input tokens and +832 output tokens per page** on this
+profile — **+45 % of the `ui` agent's own tokens** (34 237 → 49 636). It buys one extra model call as
+well as the three images, so the delta is not image tokens alone. The provider counts the images in
+`usage.prompt_tokens` and downsizes them before tokenising: a 1440×4000 capture measured 952 input
+tokens by itself, which is why the pass fits the token budget. On a deliberately tall scratch page
+(6000 px of text) the same agent called `page_image` once per viewport, filed `UI-SCREENSHOT-CLIPPED`
+for the two clipped captures with the screenshot observation as evidence, and wrote that visual review
+below the cap is impossible for that run — the behaviour the brief asks for.
 
 ## 5. Traces
 
@@ -198,8 +189,8 @@ The fixture audit above records one trace holding `audit: 1, page: 3, agent: 2, 
 tool.call: 8` spans. Nesting is checked in `tests/integration/test_observability.py`: the page and
 agent spans are children of the audit span, and every model call is a child of its agent, because the
 span context — not a hand-passed parent — decides. `audits/<id>/trace.jsonl` holds the same records
-as JSON lines, each carrying the trace id that `llm_calls.trace_id` points at, so a stored cost can
-be walked back to the call that produced it.
+as JSON lines, each carrying the trace id that `llm_calls.trace_id` points at, so a stored model call
+can be walked back to the trace that produced it.
 
 ## 6. The prompt gate
 
@@ -227,11 +218,11 @@ effect lands in the measured layer.
   picture is missing); no label set exists for "this page looks wrong", so no precision number for a
   visual claim can be published, and the corpus run that follows the prompt change measures the
   deterministic layer only.
-- A benchmark comparison of two LLM agent versions (§2), and the cost of a full agent pass over the
-  corpus.
-- The public demo. `infra/demo.yml` and `api/Dockerfile` exist; the stack answers on loopback
-  (`/health`, migrations, `POST /audits`) and the image builds, but no VPS or domain has been pointed
-  at it, so "public URL under 15 minutes" is unverified.
+- A benchmark comparison of two LLM agent versions (§2), and the token usage of a full agent pass
+  over the corpus.
+- A public deployment. `infra/demo.yml` and `api/Dockerfile` exist and the stack answers on loopback
+  (`/health`, migrations, `POST /audits`); the tool is single-operator and the public stand was
+  withdrawn on 2027-01-01 (PLAN §20).
 - The quality of the Chief Auditor's prose. The check is arithmetic — no number outside the cluster's
   facts — not editorial: nobody has labelled a set of good explanations, so "this sentence explains
   the cause better than that one" is a judgement, not a measurement here. What is measured is that a
@@ -239,5 +230,5 @@ effect lands in the measured layer.
 - Concurrency and load, partly. Since 2026-11-15 `POST /audits` only writes a `queued` row and a
   separate worker claims it under a lease, so a restart loses the run, not the task, and two workers
   cannot run one audit. What is still unmeasured is load: one worker runs one audit at a time, and
-  nobody has submitted a burst against a queue of many to see how long the tail waits. The cost ceiling
+  nobody has submitted a burst against a queue of many to see how long the tail waits. The token ceiling
   is per audit, not per worker.

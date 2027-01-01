@@ -105,13 +105,12 @@ class LlmCallStat(BaseModel):
 
 
 class AgentRun(BaseModel):
-    """What one agent did, whether it succeeded, and what it cost."""
+    """What one agent did, whether it succeeded, and what it spent."""
 
     name: str
     status: str
-    # Which model produced this, and what its tokens would cost at the price file in force.
+    # The model that produced this.
     model: str = ""
-    cost_estimate_usd: float | None = None
     accepted: list[CandidateFinding] = Field(default_factory=list)
     rejected: list[Rejection] = Field(default_factory=list)
     tool_calls: int = 0

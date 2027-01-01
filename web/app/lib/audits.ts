@@ -67,7 +67,6 @@ export type HistoryRun = {
   tokens_in: number;
   tokens_out: number;
   llm_calls: number;
-  cost_estimate_usd: number | null;
   compared_to: string | null;
   comparable: boolean | null;
   comparison_notes: string[];

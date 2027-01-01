@@ -3,7 +3,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
-from sqlalchemy import CursorResult, Numeric, delete, func, select, update
+from sqlalchemy import CursorResult, delete, func, select, update
 from sqlalchemy.dialects.postgresql import distinct_on, insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -340,7 +340,7 @@ async def requeue_expired(session: AsyncSession, *, max_attempts: int) -> tuple[
             # The next attempt writes its own pages under the same audit id. The dead attempt's
             # facts would otherwise be served to the next run's agents through
             # `observation_index` and cited in its report, so they go with it. `llm_calls` stays:
-            # those tokens were really spent, and deleting the record would hide the cost.
+            # those tokens were really spent, and deleting the record would hide the usage.
             await session.execute(delete(Page).where(Page.audit_id == audit.id))
             audit.status = lifecycle.QUEUED
             audit.stage = None
@@ -476,7 +476,6 @@ async def save_llm_calls(
     run: Any,
     model: str,
     trace_id: str | None = None,
-    price: Any = None,
 ) -> None:
     """One row per model call, from the per-call stats the runner kept."""
     for stat in run.calls:
@@ -489,9 +488,6 @@ async def save_llm_calls(
                 tokens_out=stat.tokens_out,
                 latency_ms=stat.latency_ms,
                 trace_id=trace_id,
-                cost_estimate_usd=(
-                    None if price is None else price.cost(stat.tokens_in, stat.tokens_out)
-                ),
             )
         )
 
@@ -503,7 +499,6 @@ async def add_audit_usage(
     tokens_in: int,
     tokens_out: int,
     llm_calls: int,
-    cost_estimate_usd: float | None = None,
 ) -> None:
     """Add one attempt's usage to the audit's totals, atomically.
 
@@ -516,12 +511,6 @@ async def add_audit_usage(
         "tokens_out": Audit.tokens_out + tokens_out,
         "llm_calls": Audit.llm_calls + llm_calls,
     }
-    if cost_estimate_usd is not None:
-        # `round(float, int)` does not exist in Postgres; the sum is cast to numeric for it.
-        values["cost_estimate_usd"] = func.round(
-            (func.coalesce(Audit.cost_estimate_usd, 0.0) + cost_estimate_usd).cast(Numeric(14, 6)),
-            6,
-        )
     await session.execute(update(Audit).where(Audit.id == audit_id).values(**values))
 
 
@@ -571,7 +560,7 @@ async def find_recent_duplicate(
     """An audit of the same URL, scope and agents, started inside the window.
 
     A double-clicked form and a retried request both describe one intention; a second run of
-    the same page also costs another model call. `force` in the request body is how a caller
+    the same page also makes another model call. `force` in the request body is how a caller
     says it wants a new one anyway. The scope is part of the identity: a page audit of a URL
     does not answer a request to walk its sitemap.
     """

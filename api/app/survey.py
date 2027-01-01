@@ -90,11 +90,6 @@ def merge_agents(reports: Sequence[Report]) -> list[AgentSummaryOut]:
                     "status": "ok"
                     if seen.status == "ok" and agent.status == "ok"
                     else (seen.status if seen.status != "ok" else agent.status),
-                    "cost_estimate_usd": (
-                        None
-                        if seen.cost_estimate_usd is None or agent.cost_estimate_usd is None
-                        else round(seen.cost_estimate_usd + agent.cost_estimate_usd, 6)
-                    ),
                     "findings": seen.findings + agent.findings,
                     "rejected": seen.rejected + agent.rejected,
                     "tool_calls": seen.tool_calls + agent.tool_calls,
@@ -141,7 +136,6 @@ def merge_reports(
         agents=merge_agents(reports),
         root_causes=causes,
         duplicates_removed=duplicates,
-        pricing=first.summary.pricing,
         pages=pages,
     )
 

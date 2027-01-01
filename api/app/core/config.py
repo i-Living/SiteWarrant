@@ -83,11 +83,11 @@ class Settings(BaseSettings):
         default=120.0,
         validation_alias=AliasChoices("SITEWARRANT_LLM_TIMEOUT_S", "llm_timeout_s"),
     )
-    # Ceiling for the estimated model cost of one audit. None switches the ceiling off; the
-    # estimate itself always comes from the versioned price file.
-    audit_cost_limit_usd: float | None = Field(
-        default=0.25,
-        validation_alias=AliasChoices("SITEWARRANT_AUDIT_COST_LIMIT_USD", "audit_cost_limit_usd"),
+    # Ceiling for the tokens one audit may spend (tokens_in + tokens_out). None switches the
+    # ceiling off; an agent that reaches it stops with `budget_exceeded`.
+    audit_token_limit: int | None = Field(
+        default=800_000,
+        validation_alias=AliasChoices("SITEWARRANT_AUDIT_TOKEN_LIMIT", "audit_token_limit"),
     )
     # The Chief Auditor's prose about a cluster the deterministic layer built. One extra model
     # call per audit that produced a root cause; a failure leaves the measured text in place.

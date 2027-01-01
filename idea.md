@@ -1,5 +1,8 @@
 # WebAudit AI — автономная платформа комплексного аудита веб-сайтов
 
+> Обновлено 2027-01-01: направление пересмотрено — персональный инструмент одного владельца,
+> денежная оценка удалена (§20 docs/PLAN.md).
+
 Рекомендуемая концепция Hybrid AI Product
 
 ## 1. Суть проекта
@@ -132,12 +135,12 @@ WebAudit AI должен отличаться от обычных сканеро
 | Tool calling | Вызов проверяющих инструментов |
 | Vision | Анализ скриншотов интерфейса |
 | Evals | Precision, Recall, False Positives |
-| Observability | Логи, трассировки, токены, стоимость |
+| Observability | Логи, трассировки, токены |
 | Self-improving | Улучшение prompts и правил по feedback |
 | CI/CD | Автоматические проверки агентов и изменений |
 | Security | Изоляция браузера и безопасный crawling |
 | Product analytics | Повторные аудиты и динамика качества |
-| Cost optimization | Стоимость аудита 100 страниц |
+| Token budgets | Лимиты токенов на агента и на аудит |
 
 ## 6. Технологический стек
 
@@ -206,7 +209,6 @@ WebAudit AI должен отличаться от обычных сканеро
 - False positive rate.
 - Duplicate finding rate.
 - Pages audited.
-- Audit cost per 100 pages.
 - Median audit duration.
 - Fix acceptance rate.
 - Regression-free fix rate.
@@ -229,16 +231,16 @@ WebAudit AI не должен пытаться заменить все эти п
 
 ## 10. Что должно остаться после разработки
 
-Четыре публичных артефакта:
+Четыре артефакта:
 
 1. GitHub Repository — полноценная реализация, тесты, AGENTS.md, CI/CD и документация.
-2. Live Demo — интерфейс аудита сайта с реальными результатами.
+2. Локальный стенд — интерфейс аудита сайта на loopback, закрытый логином оператора.
 3. Public Benchmark — набор страниц, эталонные проблемы и воспроизводимые результаты.
-4. Engineering Report — сравнение качества, скорости, стоимости и точности разных версий AI-системы.
+4. Engineering Report — сравнение качества, скорости и точности разных версий AI-системы.
 
 ### Формулировка для CV
 
-> Built WebAudit AI, an autonomous multi-agent website quality auditing platform covering SEO, UX, UI, accessibility, performance and security. Implemented browser automation, MCP tool integrations, vision-based analysis, evidence-driven findings, evaluation pipelines and automated re-auditing. Measured detection precision, false-positive rates and audit cost across \[N\] pages.
+> Built WebAudit AI, an autonomous multi-agent website quality auditing platform covering SEO, UX, UI, accessibility, performance and security. Implemented browser automation, MCP tool integrations, vision-based analysis, evidence-driven findings, evaluation pipelines and automated re-auditing. Measured detection precision and false-positive rates across \[N\] pages.
 
 ## Итоговое позиционирование
 
@@ -248,11 +250,11 @@ WebAudit AI не должен пытаться заменить все эти п
 
 Что делает: исследует сайт целиком, выявляет проблемы, объясняет их последствия, предлагает исправления и проверяет результат.
 
-Для кого: владельцы сайтов, разработчики, SEO-специалисты и веб-агентства.
+Для кого: один владелец — сам себе аудитор; многопользовательский сервис не планируется.
 
 Главное отличие: не просто сканирует сайт, а объединяет технические факты, визуальный анализ и AI-интерпретацию в единый проверяемый аудит.
 
-Формат: SaaS с возможностью регулярного мониторинга.
+Формат: персональный инструмент с локальным веб-интерфейсом и возможностью регулярного мониторинга.
 
 Срок MVP: 6–8 недель вечерами.
 

@@ -90,7 +90,7 @@ async def test_a_page_level_defect_is_not_clustered() -> None:
 async def test_the_narration_reaches_the_report_and_the_call_log(
     cassette: Callable[[str], None], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The prose is stored with the cause and priced with the audit, next to the agent calls."""
+    """The prose is stored with the cause, next to the agent calls."""
 
     async def explained(causes, findings, *, settings, trace, audit_id):
         assert causes, "the stub is only called when there is a cluster"
@@ -122,7 +122,6 @@ async def test_the_narration_reaches_the_report_and_the_call_log(
     chief = next(agent for agent in report.summary.agents if agent.name == "chief")
     assert chief.status == "ok"
     assert (chief.tokens_in, chief.tokens_out, chief.llm_calls) == (900, 120, 1)
-    assert chief.cost_estimate_usd is not None, "a priced model yields an estimate"
     # The chief's tokens are part of the audit total, not a separate ledger.
     assert report.summary.tokens_in >= 900
     assert report.summary.llm_calls >= 1
@@ -142,7 +141,6 @@ async def test_the_narration_reaches_the_report_and_the_call_log(
         )
     assert len(rows) == 1
     assert rows[0].tokens_in == 900
-    assert rows[0].cost_estimate_usd is not None
 
 
 async def test_a_cassette_keeps_the_narration_off(cassette: Callable[[str], None]) -> None:

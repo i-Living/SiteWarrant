@@ -126,7 +126,7 @@ export function HistoryCharts({ runs }: { runs: HistoryRun[] }) {
       findings: run.findings_total,
       opened: run.new,
       closed: run.closed,
-      cost: run.cost_estimate_usd,
+      tokens: run.tokens_in + run.tokens_out,
     };
     for (const severity of SEVERITIES) {
       point[severity] = run.by_severity?.[severity] ?? null;
@@ -149,7 +149,6 @@ export function HistoryCharts({ runs }: { runs: HistoryRun[] }) {
     (run) => run.new !== null || run.closed !== null,
   );
   const hasReports = runs.some((run) => run.findings_total !== null);
-  const hasCost = runs.some((run) => run.cost_estimate_usd !== null);
   // A zero is a measurement: when every plotted value is zero the plot is empty on purpose,
   // and saying so keeps it from reading as missing data.
   const comparisonIsZero =
@@ -157,10 +156,6 @@ export function HistoryCharts({ runs }: { runs: HistoryRun[] }) {
     runs.every(
       (run) => run.new === null || (run.new === 0 && (run.closed ?? 0) === 0),
     );
-  const costs = runs
-    .map((run) => run.cost_estimate_usd)
-    .filter((cost): cost is number => cost !== null);
-  const costIsZero = costs.length > 0 && costs.every((cost) => cost === 0);
 
   return (
     <>
@@ -214,8 +209,7 @@ export function HistoryCharts({ runs }: { runs: HistoryRun[] }) {
           ) : (
             <p className="text-sm text-muted-foreground">
               No run of this host has a stored report yet. The timeline draws
-              itself when one finishes; a run's cost still appears below,
-              because the audit row records it.
+              itself when one finishes.
             </p>
           )}
         </ChartCard>
@@ -399,62 +393,45 @@ export function HistoryCharts({ runs }: { runs: HistoryRun[] }) {
         </ChartCard>
 
         <ChartCard
-          title="Cost per run"
-          note="An estimate from the pinned price table, not an invoice; a run with an unpriced model has no bar."
+          title="Tokens per run"
+          note="Measured tokens the provider reported, input plus output. A run that made no model call shows zero."
           wide
         >
-          {hasCost ? (
-            <>
-              <ResponsiveContainer width="100%" height={210}>
-                <BarChart
-                  data={points}
-                  margin={{ top: 8, right: 8, bottom: 0, left: -8 }}
-                >
-                  <CartesianGrid stroke={GRID_STROKE} vertical={false} />
-                  <XAxis
-                    dataKey="i"
-                    tick={AXIS_TICK}
-                    tickLine={false}
-                    interval="preserveStartEnd"
-                    tickFormatter={(value) =>
-                      String(points[Number(value)]?.label ?? "")
-                    }
-                  />
-                  <YAxis
-                    tick={AXIS_TICK}
-                    tickLine={false}
-                    tickFormatter={(value) => `$${value}`}
-                  />
-                  <Tooltip
-                    labelFormatter={(value) =>
-                      String(points[Number(value)]?.label ?? "")
-                    }
-                    contentStyle={TOOLTIP_STYLE}
-                    cursor={{ fill: "#f4f4f5" }}
-                    formatter={(value) => [
-                      `$${Number(value).toFixed(4)}`,
-                      "estimate",
-                    ]}
-                  />
-                  <Bar
-                    dataKey="cost"
-                    fill="#1d4d3b"
-                    name="cost (estimate)"
-                    isAnimationActive={false}
-                  />
-                </BarChart>
-              </ResponsiveContainer>
-              {costIsZero && (
-                <p className="mt-2 text-xs text-muted-foreground">
-                  Every recorded cost estimate in this window is zero.
-                </p>
-              )}
-            </>
+          {runs.some((run) => run.tokens_in + run.tokens_out > 0) ? (
+            <ResponsiveContainer width="100%" height={210}>
+              <BarChart
+                data={points}
+                margin={{ top: 8, right: 8, bottom: 0, left: -8 }}
+              >
+                <CartesianGrid stroke={GRID_STROKE} vertical={false} />
+                <XAxis
+                  dataKey="i"
+                  tick={AXIS_TICK}
+                  tickLine={false}
+                  interval="preserveStartEnd"
+                  tickFormatter={(value) =>
+                    String(points[Number(value)]?.label ?? "")
+                  }
+                />
+                <YAxis tick={AXIS_TICK} tickLine={false} />
+                <Tooltip
+                  labelFormatter={(value) =>
+                    String(points[Number(value)]?.label ?? "")
+                  }
+                  contentStyle={TOOLTIP_STYLE}
+                  cursor={{ fill: "#f4f4f5" }}
+                />
+                <Bar
+                  dataKey="tokens"
+                  fill="#1d4d3b"
+                  name="tokens"
+                  isAnimationActive={false}
+                />
+              </BarChart>
+            </ResponsiveContainer>
           ) : (
             <p className="text-sm text-muted-foreground">
-              No run in this window carries a cost estimate: no model was
-              called, the model has no price in the table, or the provider
-              reported no usage to price.
+              No run in this window made a model call yet.
             </p>
           )}
         </ChartCard>
@@ -467,7 +444,7 @@ export function HistoryCharts({ runs }: { runs: HistoryRun[] }) {
             [...runs].reverse().find((run) => run.duration_ms !== null)
               ?.duration_ms ?? 0,
           )}
-          . Tokens and calls are measured; the dollar figure is an estimate.
+          . Tokens and calls are measured.
         </p>
       )}
     </>

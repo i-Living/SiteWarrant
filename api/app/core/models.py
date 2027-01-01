@@ -28,8 +28,7 @@ class Audit(Base):
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     # The operator asked to stop; the worker checks between stages and finishes the row.
     cancel_requested: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    # Reserved for the multi-user product (docs/PLAN.md §19): one column now, instead of a
-    # migration that has to guess who owned every old row.
+    # Unused by the single-operator tool; kept so old rows and the schema stay stable.
     owner_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     agent_version: Mapped[str] = mapped_column(String(64), nullable=False)
     config: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
@@ -43,6 +42,7 @@ class Audit(Base):
     tokens_in: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     tokens_out: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     llm_calls: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # Legacy estimate from the removed price table; kept for old rows, never written now.
     cost_estimate_usd: Mapped[float | None] = mapped_column(Float)
 
 
@@ -188,7 +188,7 @@ class RuleRecord(Base):
 
 
 class LlmCall(Base):
-    """One model call, for cost and for tracing what an agent actually did."""
+    """One model call, for tracing what an agent actually did."""
 
     __tablename__ = "llm_calls"
 
@@ -202,7 +202,7 @@ class LlmCall(Base):
     tokens_out: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     latency_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     trace_id: Mapped[str | None] = mapped_column(String(64))
-    # An estimate from the versioned price file; NULL when the model has no price, never 0.
+    # Legacy estimate from the removed price table; kept for old rows, never written now.
     cost_estimate_usd: Mapped[float | None] = mapped_column(Float)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
@@ -237,7 +237,7 @@ class AuditSchedule(Base):
 
     The row is the schedule: `next_run_at` is when the worker is next allowed to enqueue it, and a
     disabled row is history rather than a deleted record. One schedule per URL keeps a typo from
-    doubling the model bill.
+    doubling the model calls.
     """
 
     __tablename__ = "audit_schedules"

@@ -257,7 +257,6 @@ async def test_usage_from_two_attempts_of_one_audit_is_added_not_overwritten() -
                 tokens_in=tokens,
                 tokens_out=tokens,
                 llm_calls=1,
-                cost_estimate_usd=0.5,
             )
             await session.commit()
 
@@ -270,7 +269,6 @@ async def test_usage_from_two_attempts_of_one_audit_is_added_not_overwritten() -
             tokens_in=10,
             tokens_out=10,
             llm_calls=1,
-            cost_estimate_usd=0.5,
         )
         next_attempt = asyncio.create_task(record(5))
         await wait_for_lock_waiter(stale)
@@ -280,7 +278,6 @@ async def test_usage_from_two_attempts_of_one_audit_is_added_not_overwritten() -
         row = await session.get(Audit, audit_id)
     assert row is not None
     assert (row.tokens_in, row.tokens_out, row.llm_calls) == (15, 15, 2)
-    assert row.cost_estimate_usd == pytest.approx(1.0)
 
 
 async def test_a_heartbeat_cannot_renew_a_lease_recovery_is_holding() -> None:
