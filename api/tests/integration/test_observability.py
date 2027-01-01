@@ -1,4 +1,4 @@
-"""What an audit can prove about itself: a trace, measured tokens, and a labelled cost."""
+"""What an audit can prove about itself: a trace and measured tokens."""
 
 import json
 import uuid
@@ -13,7 +13,6 @@ from app.audit import artifact_path, run_audit
 from app.core.config import get_settings
 from app.core.db import session_scope
 from app.core.models import Audit, LlmCall
-from app.pricing import BASIS, load_pricing
 
 pytestmark = pytest.mark.integration
 
@@ -32,32 +31,23 @@ def cassette(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[str], None]]
     get_settings.cache_clear()
 
 
-async def test_a_report_says_what_it_measured_and_what_it_guessed(cassette) -> None:
+async def test_a_report_says_what_it_measured(cassette) -> None:
     cassette("a11y_valid.json")
     report = await run_audit(URL, allow_private=True, agents=["a11y"])
 
     summary = report.summary
-    pricing = load_pricing()
 
     # Measured: the tokens the provider reported, and the calls that produced them.
     assert summary.llm_calls > 0
     assert summary.tokens_in > 0 and summary.tokens_out > 0
     assert summary.tokens_in == sum(agent.tokens_in for agent in summary.agents)
     assert summary.llm_calls == sum(agent.llm_calls for agent in summary.agents)
-
-    # Estimated: priced with the version the audit recorded, and labelled as an estimate.
-    assert summary.pricing["version"] == pricing.version
-    assert summary.pricing["basis"] == BASIS
-    assert summary.pricing["unpriced_models"] == []
-    assert summary.cost_estimate_usd is not None and summary.cost_estimate_usd > 0
     agent = summary.agents[0]
     assert agent.model == get_settings().llm_model
-    assert agent.cost_estimate_usd is not None
-    expected = pricing.price_for(agent.model)
-    assert expected is not None
-    assert agent.cost_estimate_usd == pytest.approx(
-        expected.cost(agent.tokens_in, agent.tokens_out), abs=1e-6
-    )
+    # Money is not a measurement here any more: the report carries tokens, not a price.
+    payload = report.model_dump()["summary"]
+    assert "cost_estimate_usd" not in payload
+    assert "pricing" not in payload
 
 
 async def test_the_trace_reaches_from_the_audit_down_to_the_model_call(cassette) -> None:
@@ -86,10 +76,10 @@ async def test_the_trace_reaches_from_the_audit_down_to_the_model_call(cassette)
     llm_span = by_name["llm.call"]
     assert llm_span["parent_span_id"] == agent_span["span_id"]
     assert llm_span["attributes"]["tokens_in"] > 0
-    assert llm_span["attributes"]["cost_estimate_usd"] > 0
+    assert "cost_estimate_usd" not in llm_span["attributes"]
 
 
-async def test_every_model_call_is_stored_with_its_trace_and_cost(cassette) -> None:
+async def test_every_model_call_is_stored_with_its_trace(cassette) -> None:
     cassette("a11y_valid.json")
     report = await run_audit(URL, allow_private=True, agents=["a11y"])
 
@@ -106,17 +96,18 @@ async def test_every_model_call_is_stored_with_its_trace_and_cost(cassette) -> N
     assert rows, "an agent that ran must leave one row per model call"
     for row in rows:
         assert row.trace_id == report.summary.trace_id
-        assert row.cost_estimate_usd is not None and row.cost_estimate_usd > 0
         assert row.tokens_in > 0
+        assert row.cost_estimate_usd is None
 
     async with session_scope() as session:
         audit = await session.get(Audit, uuid.UUID(report.audit_id))
     assert audit is not None
-    assert audit.config["pricing_version"] == load_pricing().version
-    assert audit.cost_estimate_usd == pytest.approx(report.summary.cost_estimate_usd, abs=1e-6)
+    assert "pricing_version" not in audit.config
+    assert audit.tokens_in == report.summary.tokens_in
+    assert audit.cost_estimate_usd is None
 
 
-async def test_the_cost_ceiling_stops_an_agent_and_says_so(cassette) -> None:
+async def test_the_token_ceiling_stops_an_agent_and_says_so(cassette) -> None:
     """A ceiling of zero is the honest test: no agent may run on a budget that is already gone."""
     cassette("a11y_valid.json")
     report = await run_audit(URL, allow_private=True, agents=["a11y"])
@@ -126,12 +117,12 @@ async def test_the_cost_ceiling_stops_an_agent_and_says_so(cassette) -> None:
         uuid.UUID(report.audit_id),
         names=["a11y", "seo"],
         settings=settings,
-        cost_limit_usd=0.0,
+        token_limit=0,
     )
     runs = orchestration.runs
     assert [run.status for run in runs] == ["budget_exceeded", "budget_exceeded"]
-    assert runs[0].cost_estimate_usd == 0.0
-    assert "cost limit" in (runs[0].error or "")
+    assert runs[0].tokens_in == 0
+    assert "token limit" in (runs[0].error or "")
     assert "did not run" in (runs[1].error or "")
     # The facts are untouched: a stopped agent loses findings, never observations.
     assert await observation_index(uuid.UUID(report.audit_id))

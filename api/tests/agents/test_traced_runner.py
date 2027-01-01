@@ -9,13 +9,11 @@ import pytest
 from app.agents.llm import LlmReply, ToolCall
 from app.agents.models import AgentBudget, AgentSpec, ObservationFacts, ToolResult
 from app.agents.runner import run_agent
-from app.agents.traced import CostLimitExceeded, TracedLlm, TracedTools
-from app.pricing import Price
+from app.agents.traced import TokenLimitExceeded, TracedLlm, TracedTools
 from app.telemetry import Tracer
 
 DOM_ID = "obs-1"
 DOM_PATH = "html:nth-of-type(1) > body:nth-of-type(1) > h1:nth-of-type(1)"
-PRICE = Price(model="test-model", input_usd_per_1m=0.30, output_usd_per_1m=1.20)
 
 
 def observations() -> dict[str, ObservationFacts]:
@@ -112,16 +110,14 @@ def spec() -> AgentSpec:
     )
 
 
-async def run(*, cost_limit_usd: float | None = None) -> tuple[Any, Tracer]:
+async def run(*, token_limit: int | None = None) -> tuple[Any, Tracer]:
     tracer = Tracer()
     client = ScriptedClient(spec())
     inner = FakeTools()
     with tracer.span("agent", agent="seo"):
         result = await run_agent(
             spec(),
-            llm=TracedLlm(
-                client, tracer=tracer, agent="seo", price=PRICE, cost_limit_usd=cost_limit_usd
-            ),
+            llm=TracedLlm(client, tracer=tracer, agent="seo", token_limit=token_limit),
             tools=TracedTools(inner, tracer=tracer, agent="seo"),
             observations=observations(),
         )
@@ -141,30 +137,28 @@ async def test_a_tool_read_is_a_span_under_the_agent() -> None:
     assert tool.attributes["result_chars"] > 0
 
 
-async def test_model_calls_carry_tokens_and_a_priced_estimate() -> None:
+async def test_model_calls_carry_tokens() -> None:
     _, tracer = await run()
     calls = [span for span in tracer.spans if span.name == "llm.call"]
     assert [call.attributes["tokens_in"] for call in calls] == [100, 120]
-    expected = PRICE.cost(100, 20) + PRICE.cost(120, 40)
-    assert sum(call.attributes["cost_estimate_usd"] for call in calls) == pytest.approx(
-        expected, abs=1e-9
-    )
+    assert all("cost_estimate_usd" not in call.attributes for call in calls)
 
 
-async def test_a_spent_ceiling_stops_the_next_call() -> None:
+async def test_a_token_ceiling_stops_the_next_call() -> None:
     tracer = Tracer()
     client = ScriptedClient(spec())
-    traced = TracedLlm(client, tracer=tracer, agent="seo", price=PRICE, cost_limit_usd=0.00001)
-    from app.agents.traced import TracedTools
+    traced = TracedLlm(client, tracer=tracer, agent="seo", token_limit=10)
 
-    with tracer.span("agent", agent="seo"), pytest.raises(CostLimitExceeded) as caught:
+    with tracer.span("agent", agent="seo"), pytest.raises(TokenLimitExceeded) as caught:
         await run_agent(
             spec(),
             llm=traced,
             tools=TracedTools(FakeTools(), tracer=tracer, agent="seo"),
             observations=observations(),
         )
-    # The first call is paid for; the second stops at the ceiling and says how much was spent.
-    assert traced.spent_usd > 0
-    assert caught.value.spent_usd == pytest.approx(traced.spent_usd)
+    # The first call is spent; the second stops at the ceiling and says how many tokens were used.
+    assert traced.tokens_in + traced.tokens_out > 0
+    assert caught.value.spent_tokens == traced.tokens_in + traced.tokens_out
+    assert caught.value.tokens_in == 100
+    assert caught.value.tokens_out == 20
     assert traced.calls == 1

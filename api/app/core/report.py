@@ -29,8 +29,6 @@ class AgentSummaryOut(BaseModel):
     name: str
     status: str
     model: str = ""
-    # Tokens are measured; the cost is an estimate from the price file, and absent when unpriced.
-    cost_estimate_usd: float | None = None
     findings: int = 0
     rejected: int = 0
     tool_calls: int = 0
@@ -94,8 +92,6 @@ class SummaryOut(BaseModel):
     tokens_in: int = 0
     tokens_out: int = 0
     llm_calls: int = 0
-    cost_estimate_usd: float | None = None
-    pricing: dict[str, Any] = {}
     trace_id: str | None = None
     spans: dict[str, int] = {}
     root_causes: int = 0
@@ -139,7 +135,6 @@ def build_report(
     agents: Sequence[AgentSummaryOut] = (),
     root_causes: Sequence[RootCauseOut] = (),
     duplicates_removed: int = 0,
-    pricing: dict[str, Any] | None = None,
     trace_id: str | None = None,
     spans: dict[str, int] | None = None,
     pages: Sequence[str] = (),
@@ -173,8 +168,6 @@ def build_report(
             tokens_in=sum(agent.tokens_in for agent in agents),
             tokens_out=sum(agent.tokens_out for agent in agents),
             llm_calls=sum(agent.llm_calls for agent in agents),
-            cost_estimate_usd=_total_cost(agents),
-            pricing=pricing or {},
             trace_id=trace_id,
             spans=spans or {},
             root_causes=len(root_causes),
@@ -185,14 +178,6 @@ def build_report(
         root_causes=list(root_causes),
         pages=list(pages),
     )
-
-
-def _total_cost(agents: Sequence[AgentSummaryOut]) -> float | None:
-    """Sum only what was priced: one unpriced agent makes the total unknown, not smaller."""
-    costs = [agent.cost_estimate_usd for agent in agents]
-    if any(cost is None for cost in costs):
-        return None
-    return round(sum(cost for cost in costs if cost is not None), 6)
 
 
 def _duplicate_rate(findings: Sequence[FindingOut], duplicates_removed: int) -> float:

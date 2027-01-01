@@ -348,20 +348,20 @@ def test_the_rule_text_travels_with_the_facts() -> None:
     assert facts["rule_text"][0]["id"] == "A11Y-CONTRAST"
 
 
-def _agent(status: str, cost: float | None) -> AgentRun:
-    return AgentRun(name="a11y", status=status, model="m", cost_estimate_usd=cost)
+def _agent(status: str, tokens: int = 0) -> AgentRun:
+    return AgentRun(name="a11y", status=status, model="m", tokens_in=tokens)
 
 
 def test_narration_is_skipped_once_the_ceiling_stopped_the_agents() -> None:
-    settings = Settings(chief_narration=True, audit_cost_limit_usd=0.25)
+    settings = Settings(chief_narration=True, audit_token_limit=1000)
 
-    assert narration_is_affordable(OrchestrationResult(runs=[_agent("ok", 0.01)]), settings)
+    assert narration_is_affordable(OrchestrationResult(runs=[_agent("ok", 100)]), settings)
     assert not narration_is_affordable(
-        OrchestrationResult(runs=[_agent("budget_exceeded", 0.30)]), settings
+        OrchestrationResult(runs=[_agent("budget_exceeded", 0)]), settings
     ), "a stopped agent means the audit is at its ceiling"
-    assert not narration_is_affordable(OrchestrationResult(runs=[_agent("ok", 0.25)]), settings), (
+    assert not narration_is_affordable(OrchestrationResult(runs=[_agent("ok", 1000)]), settings), (
         "spent up to the ceiling leaves no room for another call"
     )
     assert narration_is_affordable(
-        OrchestrationResult(runs=[_agent("ok", None)]), Settings(audit_cost_limit_usd=None)
+        OrchestrationResult(runs=[_agent("ok", 5000)]), Settings(audit_token_limit=None)
     ), "no ceiling means no skip"

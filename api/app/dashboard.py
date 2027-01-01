@@ -53,8 +53,6 @@ class RunPoint(BaseModel):
     tokens_in: int
     tokens_out: int
     llm_calls: int
-    # An estimate from the pinned price table; `None` when any model went unpriced.
-    cost_estimate_usd: float | None
     compared_to: str | None = None
     # `None` when there is nothing to compare with; `False` when the pair is not a comparison.
     comparable: bool | None = None
@@ -148,12 +146,6 @@ def build_history(host: str, entries: Sequence[tuple[Audit, Report | None]]) -> 
                 closed_count = len(comparison.closed)
                 remaining_count = len(comparison.remaining)
         summary = report.summary if report is not None else None
-        # The row carries what the audit spent, including a failed attempt. A run with no
-        # model calls never writes a row total, but its report says 0.0 — an unknown price
-        # is `None` and a run that made no calls is not unknown.
-        cost = audit.cost_estimate_usd
-        if cost is None and summary is not None:
-            cost = summary.cost_estimate_usd
         runs.append(
             RunPoint(
                 audit_id=str(audit.id),
@@ -172,7 +164,6 @@ def build_history(host: str, entries: Sequence[tuple[Audit, Report | None]]) -> 
                 tokens_in=audit.tokens_in,
                 tokens_out=audit.tokens_out,
                 llm_calls=audit.llm_calls,
-                cost_estimate_usd=cost,
                 compared_to=compared_to,
                 comparable=comparable,
                 comparison_notes=comparison_notes,

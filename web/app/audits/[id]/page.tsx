@@ -7,12 +7,7 @@ import { Button } from "../../components/ui/button";
 import { Card, CardContent } from "../../components/ui/card";
 import { Progress } from "../../components/ui/progress";
 import { type AuditSummary, apiBase, getAudit } from "../../lib/audits";
-import {
-  formatCostEstimate,
-  formatDuration,
-  formatMoment,
-  splitSite,
-} from "../../lib/format";
+import { formatDuration, formatMoment, splitSite } from "../../lib/format";
 import { SEVERITY_ORDER, severityStyle } from "../../lib/severity";
 import { cn } from "../../lib/utils";
 
@@ -67,7 +62,6 @@ type Report = {
     tokens_in?: number;
     tokens_out?: number;
     llm_calls?: number;
-    cost_estimate_usd?: number | null;
   };
   findings: Finding[];
   root_causes: RootCause[];
@@ -287,7 +281,6 @@ function Panel({
   const tokensIn = report.summary.tokens_in;
   const tokensOut = report.summary.tokens_out;
   const calls = report.summary.llm_calls;
-  const cost = report.summary.cost_estimate_usd ?? null;
 
   return (
     <div className="flex flex-col gap-4 lg:sticky lg:top-20">
@@ -372,12 +365,6 @@ function Panel({
                   <dd className="text-right tabular-nums">{calls}</dd>
                 </div>
               )}
-              <div className="flex justify-between gap-3">
-                <dt className="text-muted-foreground">Cost estimate</dt>
-                <dd className="text-right tabular-nums">
-                  {formatCostEstimate(cost)}
-                </dd>
-              </div>
               <div className="flex justify-between gap-3">
                 <dt className="text-muted-foreground">Agent</dt>
                 <dd
@@ -489,9 +476,8 @@ function Panel({
       </Card>
 
       <p className="px-1 text-[11px] leading-relaxed text-muted-foreground">
-        Counts come from the stored report. Tokens and call counts are measured;
-        the dollar figure is an estimate from the pinned price table. A run
-        without a report keeps no numbers here.
+        Counts come from the stored report. Tokens and call counts are measured.
+        A run without a report keeps no numbers here.
       </p>
     </div>
   );
@@ -697,15 +683,6 @@ export default async function AuditPage({
           label="Duplicates merged"
           value={report.summary.duplicates_removed}
           hint={`${Math.round(report.summary.duplicate_rate * 100)}% of candidates`}
-        />
-        <Kpi
-          label="Cost estimate"
-          value={formatCostEstimate(report.summary.cost_estimate_usd ?? null)}
-          hint={
-            report.summary.llm_calls === undefined
-              ? "from the pinned price table"
-              : `${report.summary.llm_calls} model calls`
-          }
         />
       </div>
 

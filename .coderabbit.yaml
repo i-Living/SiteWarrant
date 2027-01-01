@@ -89,8 +89,8 @@ reviews:
         - Matching is fixed: same page_key, same rule_id, same selector path (or a documented
           equivalent). Threshold and matching-rule changes are an "ask first" change: request the
           reason and the before/after run, do not approve silently.
-        - Cost is an estimate from the versioned price table; tokens, call counts and wall time are
-          measured. Flag any code that presents the dollar figure as measured.
+        - Tokens, call counts and wall time are measured; no dollar estimate is kept. Flag any code
+          that reintroduces a price table or a monetary estimate.
         - Eval fixtures must not reach the public network. A live corpus (`source: "live"`) is the
           exception by construction: it names URLs, labels and `captured_at`, stores no page bytes,
           and must never become a CI job. Flag a live manifest without a date, and any label export
@@ -155,12 +155,12 @@ reviews:
 
     - path: "api/app/core/**"
       instructions: |
-        Config, database, tracing and the price table.
+        Config, database and tracing.
         - Secrets come from the environment only. Flag any default value that looks like a key,
           token or password, and any log line that would print one.
         - Schema and migration changes are an "ask first" change: flag them and ask for the
           migration plan instead of approving.
-        - The price table is versioned. A price change must note the date it takes effect.
+        - No price table: usage is tokens and call counts only.
 
     - path: "api/app/mcp/**"
       instructions: |

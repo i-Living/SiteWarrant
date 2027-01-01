@@ -131,7 +131,6 @@ def test_agent_totals_add_up_and_status_is_the_worst_case() -> None:
         name="a11y",
         status="ok",
         model="m",
-        cost_estimate_usd=0.01,
         findings=1,
         llm_calls=2,
         tokens_in=100,
@@ -142,7 +141,6 @@ def test_agent_totals_add_up_and_status_is_the_worst_case() -> None:
         name="a11y",
         status="failed",
         model="m",
-        cost_estimate_usd=0.02,
         findings=0,
         llm_calls=1,
         tokens_in=50,
@@ -164,7 +162,6 @@ def test_agent_totals_add_up_and_status_is_the_worst_case() -> None:
 
     assert merged["a11y"].tokens_in == 150
     assert merged["a11y"].llm_calls == 3
-    assert merged["a11y"].cost_estimate_usd == 0.03
     assert merged["a11y"].status == "failed", "one failed page means the agent covered no site"
     assert merged["a11y"].error == "llm_error"
     assert merged["seo"].findings == 3

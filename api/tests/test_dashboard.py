@@ -58,7 +58,6 @@ def audit(
     *,
     report_key: str | None,
     status: str = "completed",
-    cost: float | None = 0.01,
 ) -> Audit:
     started = START + timedelta(minutes=index)
     return Audit(
@@ -73,32 +72,11 @@ def audit(
         tokens_in=100 * index,
         tokens_out=10 * index,
         llm_calls=index,
-        cost_estimate_usd=cost,
     )
-
-
-def test_a_run_with_no_model_calls_costs_zero_and_an_unpriced_one_costs_nothing_known() -> None:
-    free = audit(0, report_key="audits/a/report.json", cost=None)
-    unpriced = audit(1, report_key="audits/b/report.json", cost=None)
-    priced_report = report([], pages=["/"])
-    unpriced_report = report([], pages=["/"]).model_copy(deep=True)
-    unpriced_report.summary.cost_estimate_usd = None
-    unpriced_report.summary.llm_calls = 1
-
-    history = build_history(
-        "example.test",
-        [(free, priced_report), (unpriced, unpriced_report)],
-    )
-
-    # The report of a run that made no calls says 0.0; the row never wrote a total.
-    assert priced_report.summary.llm_calls == 0
-    assert history.runs[0].cost_estimate_usd == 0.0
-    # An unpriced model is unknown, not free.
-    assert history.runs[1].cost_estimate_usd is None
 
 
 def test_a_run_without_a_report_keeps_its_place_without_numbers() -> None:
-    failed = audit(0, report_key=None, status="failed", cost=None)
+    failed = audit(0, report_key=None, status="failed")
     finished = audit(1, report_key="audits/x/report.json")
 
     history = build_history(
@@ -111,7 +89,6 @@ def test_a_run_without_a_report_keeps_its_place_without_numbers() -> None:
     assert first.findings_total is None
     assert first.by_category is None
     assert first.scores is None
-    assert first.cost_estimate_usd is None
     # The failed run measured nothing, so it is not what the next one is compared with.
     assert second.compared_to is None
     assert second.comparable is None
@@ -197,7 +174,7 @@ def test_the_run_before_the_window_is_what_its_first_point_compares_with(
     monkeypatch,
 ) -> None:
     first = audit(0, report_key="audits/a/report.json")
-    failed = audit(1, report_key=None, status="failed", cost=None)
+    failed = audit(1, report_key=None, status="failed")
     third = audit(2, report_key="audits/c/report.json")
     stored = {
         "audits/a/report.json": report([finding("SEO-TITLE", "seo")], pages=["/"]),

@@ -11,12 +11,7 @@ import {
   type HistoryRun,
   type SiteHistory,
 } from "../../../lib/audits";
-import {
-  formatCostEstimate,
-  formatDuration,
-  formatMoment,
-  isLocalHost,
-} from "../../../lib/format";
+import { formatDuration, formatMoment, isLocalHost } from "../../../lib/format";
 
 function decodeHost(value: string): string {
   try {
@@ -101,9 +96,6 @@ export default async function SiteDashboardPage({
   const runs = history.runs;
   const latestMeasured = lastWhere(runs, (run) => run.findings_total !== null);
   const lastCompared = lastWhere(runs, (run) => run.comparable === true);
-  // The price belongs to the run that measured: an unpriced model leaves it unknown, and an
-  // older run's estimate must not stand in for the newest one's absence.
-  const latestCost = latestMeasured?.cost_estimate_usd ?? null;
   const latestDuration = lastWhere(runs, (run) => run.duration_ms !== null);
 
   return (
@@ -139,7 +131,7 @@ export default async function SiteDashboardPage({
         }
       />
 
-      <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-3">
         <Kpi
           label="Latest findings"
           value={value(latestMeasured?.findings_total ?? null)}
@@ -153,11 +145,6 @@ export default async function SiteDashboardPage({
               : `${value(lastCompared.new)} / ${value(lastCompared.closed)}`
           }
           hint="last comparable pair"
-        />
-        <Kpi
-          label="Cost estimate"
-          value={formatCostEstimate(latestCost)}
-          hint="from the pinned price table"
         />
         <Kpi
           label="Duration"
@@ -202,7 +189,6 @@ export default async function SiteDashboardPage({
                 <th className="px-2 py-2 text-right font-medium">Findings</th>
                 <th className="px-2 py-2 text-right font-medium">Opened</th>
                 <th className="px-2 py-2 text-right font-medium">Closed</th>
-                <th className="px-2 py-2 text-right font-medium">Cost</th>
                 <th className="px-2 py-2 text-right font-medium">Duration</th>
                 <th className="px-2 py-2 font-medium">Agent</th>
                 <th className="px-4 py-2" />
@@ -240,9 +226,6 @@ export default async function SiteDashboardPage({
                     {value(run.closed)}
                   </td>
                   <td className="px-2 py-2.5 text-right tabular-nums">
-                    {formatCostEstimate(run.cost_estimate_usd)}
-                  </td>
-                  <td className="px-2 py-2.5 text-right tabular-nums">
                     {run.duration_ms === null
                       ? "—"
                       : formatDuration(run.duration_ms)}
@@ -274,10 +257,9 @@ export default async function SiteDashboardPage({
       </Card>
 
       <p className="mt-3 px-1 text-[11px] leading-relaxed text-muted-foreground">
-        Counts come from the stored report; tokens and call counts are measured,
-        the dollar figure is an estimate from the pinned price table. A pair of
-        runs with no shared page is not a comparison, and its delta is left
-        empty rather than guessed.
+        Counts come from the stored report; tokens and call counts are measured.
+        A pair of runs with no shared page is not a comparison, and its delta is
+        left empty rather than guessed.
       </p>
     </>
   );
