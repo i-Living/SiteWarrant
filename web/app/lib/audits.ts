@@ -81,6 +81,27 @@ export type SiteHistory = {
   notes: string[];
 };
 
+export type DiscoveryPage = {
+  url: string;
+  template: string;
+  depth: number | null;
+  source: string;
+  recommended: boolean;
+};
+
+export type Discovery = {
+  audit_id: string;
+  site: string;
+  status: string;
+  method: string;
+  max_pages: number;
+  pages: DiscoveryPage[];
+  skipped: Record<string, number>;
+  truncated: boolean;
+  truncation_reason: string | null;
+  selected: string[];
+};
+
 export async function listSites(): Promise<SiteSummary[]> {
   const response = await fetch(`${apiBase}/sites`, { cache: "no-store" });
   if (!response.ok) {

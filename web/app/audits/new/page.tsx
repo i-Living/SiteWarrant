@@ -30,7 +30,7 @@ function normalizeSite(value: string): string | null {
 export default function NewAuditPage() {
   const router = useRouter();
   const [site, setSite] = useState("");
-  const [scope, setScope] = useState<"page" | "sitemap">("page");
+  const [scope, setScope] = useState<"page" | "sitemap" | "site">("site");
   const [pages, setPages] = useState("10");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -49,9 +49,9 @@ export default function NewAuditPage() {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(
-          scope === "sitemap"
-            ? { url: target, scope, max_pages: Number(pages) }
-            : { url: target, scope },
+          scope === "page"
+            ? { url: target, scope }
+            : { url: target, scope, max_pages: Number(pages) },
         ),
       });
       if (!response.ok) {
@@ -61,7 +61,12 @@ export default function NewAuditPage() {
         return;
       }
       const created = (await response.json()) as { audit_id: string };
-      router.push(`/audits#${created.audit_id}`);
+      // A site run discovers its pages first: the next page is the list to choose from.
+      router.push(
+        scope === "site"
+          ? `/audits/${created.audit_id}/pages`
+          : `/audits#${created.audit_id}`,
+      );
     } catch (cause) {
       setError(
         cause instanceof Error
@@ -77,7 +82,7 @@ export default function NewAuditPage() {
     <>
       <PageHeader
         title="New audit"
-        description="Point SiteWarrant at a page or a sitemap. It captures the page at every configured viewport and reports each finding with the fact behind it."
+        description="Point SiteWarrant at a page or a whole site. A site run first discovers its pages so you can choose what to audit; each chosen page is captured at every configured viewport and reported with the fact behind it."
       />
 
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_18rem]">
@@ -86,7 +91,7 @@ export default function NewAuditPage() {
             <form onSubmit={submit} className="flex flex-col gap-4">
               <div className="flex flex-col gap-2">
                 <Label htmlFor="site">
-                  {scope === "sitemap" ? "Site URL" : "Page URL"}
+                  {scope === "page" ? "Page URL" : "Site URL"}
                 </Label>
                 <Input
                   id="site"
@@ -94,9 +99,9 @@ export default function NewAuditPage() {
                   value={site}
                   onChange={(event) => setSite(event.target.value)}
                   placeholder={
-                    scope === "sitemap"
-                      ? "https://example.com/"
-                      : "https://example.com/pricing"
+                    scope === "page"
+                      ? "https://example.com/pricing"
+                      : "https://example.com/"
                   }
                   autoComplete="url"
                   spellCheck={false}
@@ -111,18 +116,22 @@ export default function NewAuditPage() {
                     id="scope"
                     name="scope"
                     value={scope}
-                    onChange={(event) =>
+                    onChange={(event) => {
+                      const value = event.target.value;
                       setScope(
-                        event.target.value === "sitemap" ? "sitemap" : "page",
-                      )
-                    }
+                        value === "sitemap" || value === "site"
+                          ? value
+                          : "page",
+                      );
+                    }}
                     disabled={submitting}
                   >
                     <option value="page">This page</option>
+                    <option value="site">Whole site — choose pages</option>
                     <option value="sitemap">Every page in sitemap.xml</option>
                   </Select>
                 </div>
-                {scope === "sitemap" && (
+                {scope !== "page" && (
                   <div className="flex min-w-40 flex-col gap-2">
                     <Label htmlFor="pages">Pages</Label>
                     <Select
@@ -165,7 +174,7 @@ export default function NewAuditPage() {
                 Scope
               </p>
               <p className="mt-1 text-sm">
-                One page, or up to 50 sitemap pages
+                One page, or up to 50 pages of a site
               </p>
             </CardContent>
           </Card>

@@ -43,6 +43,7 @@ export const STATUS_STYLES: Record<string, string> = {
   partial: "border-amber-200 bg-amber-50 text-amber-700",
   running: "border-blue-200 bg-blue-50 text-blue-700",
   queued: "border-zinc-200 bg-zinc-50 text-zinc-600",
+  discovered: "border-sky-200 bg-sky-50 text-sky-700",
   failed: "border-red-200 bg-red-50 text-red-700",
   cancelled: "border-zinc-200 bg-zinc-50 text-zinc-500",
 };

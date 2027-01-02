@@ -1,6 +1,7 @@
 const STATUS_LABELS: Record<string, string> = {
   queued: "queued",
   running: "running",
+  discovered: "awaiting selection",
   completed: "completed",
   partial: "partial",
   failed: "failed",
@@ -20,6 +21,9 @@ export function statusNote(status: string): string | undefined {
   }
   if (status === "queued") {
     return "Waiting for the worker to pick the audit up.";
+  }
+  if (status === "discovered") {
+    return "Pages were discovered; choose which ones to audit.";
   }
   if (status === "cancelled") {
     return "Stopped by the operator; no report was written.";

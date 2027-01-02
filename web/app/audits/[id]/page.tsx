@@ -494,9 +494,11 @@ function Unavailable({ summary }: { summary: AuditSummary | null }) {
           ? "The run is still going; the report appears when it finishes."
           : summary.status === "failed"
             ? "The run failed before a report was written."
-            : summary.status === "cancelled"
-              ? "The run was cancelled; no report was written."
-              : "The stored report could not be read.";
+            : summary.status === "discovered"
+              ? "Pages were discovered; choose which ones to audit."
+              : summary.status === "cancelled"
+                ? "The run was cancelled; no report was written."
+                : "The stored report could not be read.";
 
   return (
     <>
@@ -517,9 +519,16 @@ function Unavailable({ summary }: { summary: AuditSummary | null }) {
           </CardContent>
         </Card>
       )}
-      <Button asChild variant="outline" className="mt-4">
-        <Link href="/audits">Back to runs</Link>
-      </Button>
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        {summary?.status === "discovered" && summary.scope === "site" && (
+          <Button asChild variant="brand">
+            <Link href={`/audits/${summary.audit_id}/pages`}>Choose pages</Link>
+          </Button>
+        )}
+        <Button asChild variant="outline">
+          <Link href="/audits">Back to runs</Link>
+        </Button>
+      </div>
     </>
   );
 }

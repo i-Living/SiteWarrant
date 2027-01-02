@@ -222,9 +222,13 @@ export default function AuditsPage() {
     rows?.filter(
       (audit) => audit.status === "running" || audit.status === "queued",
     ) ?? [];
+  const awaiting = rows?.filter((audit) => audit.status === "discovered") ?? [];
   const finished =
     rows?.filter(
-      (audit) => audit.status !== "running" && audit.status !== "queued",
+      (audit) =>
+        audit.status !== "running" &&
+        audit.status !== "queued" &&
+        audit.status !== "discovered",
     ) ?? [];
   const publicFinished = finished.filter((audit) => !isLocalSite(audit.site));
   const recent = publicFinished.slice(0, 25);
@@ -241,9 +245,18 @@ export default function AuditsPage() {
         description={
           audits === null
             ? "Reading the queue…"
-            : inFlight.length === 0
+            : inFlight.length === 0 && awaiting.length === 0
               ? "Nothing is queued or running."
-              : `${inFlight.length} ${inFlight.length === 1 ? "audit" : "audits"} queued or running.`
+              : `${[
+                  inFlight.length === 0
+                    ? null
+                    : `${inFlight.length} ${inFlight.length === 1 ? "audit" : "audits"} queued or running`,
+                  awaiting.length === 0
+                    ? null
+                    : `${awaiting.length} ${awaiting.length === 1 ? "site" : "sites"} awaiting page selection`,
+                ]
+                  .filter((part): part is string => part !== null)
+                  .join("; ")}.`
         }
         meta={
           audits !== null && updated !== null ? (
@@ -287,6 +300,14 @@ export default function AuditsPage() {
             now={now}
             highlight={highlight}
             empty="Nothing is queued or running now."
+          />
+          <RunSection
+            title="Awaiting selection"
+            count={awaiting.length}
+            rows={awaiting}
+            now={now}
+            highlight={highlight}
+            empty="No site run is waiting for a page selection."
           />
           <RunSection
             title="Recent"

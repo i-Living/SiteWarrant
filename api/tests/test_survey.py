@@ -17,7 +17,13 @@ from app.core.report import (
     RootCauseOut,
     SummaryOut,
 )
-from app.survey import merge_agents, merge_reports, select_sitemap_pages
+from app.survey import (
+    PageCandidate,
+    mark_recommended,
+    merge_agents,
+    merge_reports,
+    select_sitemap_pages,
+)
 
 
 def finding(*, page_key: str, rule_id: str = "SEO-H1", severity: str = "major") -> FindingOut:
@@ -234,6 +240,7 @@ def test_two_spellings_of_one_sitemap_page_are_one_audit() -> None:
 def test_the_api_accepts_a_sitemap_scope_and_caps_it_at_fifty_pages() -> None:
     assert AuditRequest(url="https://example.test/").scope == "page"
     assert AuditRequest(url="https://example.test/", scope="sitemap", max_pages=50).max_pages == 50
+    assert AuditRequest(url="https://example.test/", scope="site", max_pages=10).scope == "site"
     with pytest.raises(ValidationError):
         AuditRequest(url="https://example.test/", scope="sitemap", max_pages=51)
     with pytest.raises(ValidationError):
@@ -286,3 +293,43 @@ async def test_a_sitemap_that_never_answers_is_a_failed_run(
             allowed_private_hosts=frozenset({"example.test"}),
             deadline_s=0.05,
         )
+
+
+def candidate(url: str, *, source: str = "link", template: str | None = None) -> PageCandidate:
+    from app.core.urls import page_key
+    from app.crawl.templates import template_pattern
+
+    return PageCandidate(
+        url=url,
+        page_key=page_key(url),
+        template=template or template_pattern(url),
+        source=source,  # type: ignore[arg-type]
+    )
+
+
+def test_the_recommended_selection_starts_at_the_submitted_page_and_spares_templates() -> None:
+    """Two pages per template, start page first, capped — the same shape `select_pages` uses."""
+    pages = [
+        candidate("https://example.test/blog/1.html"),
+        candidate("https://example.test/blog/2.html"),
+        candidate("https://example.test/blog/3.html"),
+        candidate("https://example.test/about.html"),
+        candidate("https://example.test/", source="start"),
+    ]
+
+    marked = mark_recommended(pages, max_pages=3)
+
+    recommended = {page.url for page in marked if page.recommended}
+    assert recommended == {
+        "https://example.test/",
+        "https://example.test/blog/1.html",
+        "https://example.test/blog/2.html",
+    }
+
+
+def test_no_recommendation_exceeds_the_run_cap() -> None:
+    pages = [candidate(f"https://example.test/p{i}.html") for i in range(10)]
+
+    marked = mark_recommended(pages, max_pages=4)
+
+    assert sum(1 for page in marked if page.recommended) == 4

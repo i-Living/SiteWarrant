@@ -33,7 +33,7 @@ from app.audit import (
 from app.core.config import Settings, get_settings
 from app.core.db import session_scope
 from app.storage import repo
-from app.survey import run_sitemap_audit
+from app.survey import run_site_discovery, run_sitemap_audit
 
 logger = logging.getLogger(__name__)
 
@@ -187,6 +187,18 @@ async def execute(
     try:
         if scope == "sitemap":
             await run_sitemap_audit(
+                url,
+                audit_id=audit_id,
+                pages_limit=pages_limit,
+                settings=get_settings(),
+                agents=agents,
+                ignore_robots=ignore_robots,
+                worker_id=context.worker_id,
+                progress=progress,
+                cancelled=cancelled,
+            )
+        elif scope == "site":
+            await run_site_discovery(
                 url,
                 audit_id=audit_id,
                 pages_limit=pages_limit,

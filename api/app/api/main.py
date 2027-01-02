@@ -18,7 +18,14 @@ from app.core.models import Audit, AuditSchedule, FindingFeedback
 from app.core.report import SEVERITIES, Report
 from app.dashboard import SiteHistory, history_window
 from app.storage import repo
-from app.survey import SITEMAP_DEFAULT_PAGES, SITEMAP_MAX_PAGES
+from app.survey import (
+    SITEMAP_DEFAULT_PAGES,
+    SITEMAP_MAX_PAGES,
+    SelectionError,
+    SelectionStateError,
+    confirm_site_pages,
+    read_discovery,
+)
 
 
 class AuditRequest(BaseModel):
@@ -29,14 +36,15 @@ class AuditRequest(BaseModel):
     by deployment configuration (SITEWARRANT_ALLOW_PRIVATE_HOSTS), never per request.
 
     `scope` decides what one submission covers: `page` audits the URL it names, `sitemap`
-    dispatches one ordinary page audit per entry of the site's /sitemap.xml, at most
-    `max_pages` of them. `force` asks for a new run even when the same URL was submitted
-    moments ago; without it a repeated submission inside the dedupe window answers with the
-    audit already in flight.
+    dispatches one ordinary page audit per entry of the site's /sitemap.xml, and `site`
+    discovers a page list (sitemap when the site has one, links otherwise) and waits for the
+    operator to choose from it; either batch stops at `max_pages` audits. `force` asks for a new
+    run even when the same URL was submitted moments ago; without it a repeated submission
+    inside the dedupe window answers with the audit already in flight.
     """
 
     url: str
-    scope: Literal["page", "sitemap"] = "page"
+    scope: Literal["page", "sitemap", "site"] = "page"
     max_pages: int = Field(default=SITEMAP_DEFAULT_PAGES, ge=1, le=SITEMAP_MAX_PAGES)
     force: bool = False
 
@@ -59,7 +67,8 @@ class AuditSummary(BaseModel):
     audit_id: str
     site: str
     status: str
-    # What the row covers: one page, or a dispatch of page audits read from /sitemap.xml.
+    # What the row covers: one page, or a dispatch of page audits read from /sitemap.xml or
+    # chosen from a discovered page list.
     scope: str
     # The stage inside `running`, written by the worker; None for anything else.
     stage: str | None = None
@@ -72,6 +81,41 @@ class AuditSummary(BaseModel):
     started_at: datetime
     finished_at: datetime | None
     error: str | None
+
+
+class DiscoveryPageOut(BaseModel):
+    """One offered page of a site run: the URL, its template, how it was found."""
+
+    url: str
+    template: str
+    depth: int | None
+    source: str
+    recommended: bool
+
+
+class DiscoveryOut(BaseModel):
+    """The candidate list a `scope: "site"` run discovered and is waiting to have confirmed."""
+
+    audit_id: str
+    site: str
+    status: str
+    method: str
+    max_pages: int
+    pages: list[DiscoveryPageOut]
+    skipped: dict[str, int]
+    truncated: bool
+    truncation_reason: str | None
+    # The pages the operator confirmed, once the run was confirmed (for revisit reads).
+    selected: list[str]
+
+
+class ConfirmRequest(BaseModel):
+    """The URLs the operator chose from the discovered list.
+
+    Checked against the stored discovery: a URL that was not offered is refused, not audited.
+    """
+
+    pages: list[str]
 
 
 def stored_report_summary(
@@ -495,7 +539,7 @@ def create_app() -> FastAPI:
                     ignore_robots=False,
                     scope=request.scope,
                     # A page run audits one page however high the request's cap is.
-                    pages_limit=request.max_pages if request.scope == "sitemap" else 1,
+                    pages_limit=request.max_pages if request.scope != "page" else 1,
                 ),
                 status=lifecycle.QUEUED,
                 owner_id=settings.owner_id,
@@ -522,6 +566,69 @@ def create_app() -> FastAPI:
             audit = await repo.get_audit(session, parsed)
         if audit is None:
             raise HTTPException(status_code=404, detail="audit not found")
+        return audit_summary(audit)
+
+    @api.get("/audits/{audit_id}/pages", response_model=DiscoveryOut)
+    async def get_discovered_pages(audit_id: str) -> DiscoveryOut:
+        """The page list a site run discovered, so the operator can choose what to audit.
+
+        A site run parks in `discovered` after reading the list; the row says whether it is
+        still waiting, confirmed or cancelled, and the list says what was offered.
+        """
+        parsed = parse_uuid(audit_id, "audit")
+        async with session_scope() as session:
+            audit = await repo.get_audit(session, parsed)
+        if audit is None:
+            raise HTTPException(status_code=404, detail="audit not found")
+        if str(audit.config.get("scope") or "page") != "site":
+            raise HTTPException(status_code=404, detail="audit is not a site discovery")
+        try:
+            discovery = read_discovery(parsed)
+        except (OSError, ValueError) as error:
+            if audit.status == lifecycle.DISCOVERED:
+                raise HTTPException(
+                    status_code=500, detail="the discovered page list is unavailable"
+                ) from error
+            raise HTTPException(status_code=404, detail="no discovered page list") from error
+        return DiscoveryOut(
+            audit_id=str(audit.id),
+            site=audit.site_url,
+            status=audit.status,
+            method=discovery.method,
+            max_pages=discovery.max_pages,
+            pages=[
+                DiscoveryPageOut(
+                    url=page.url,
+                    template=page.template,
+                    depth=page.depth,
+                    source=page.source,
+                    recommended=page.recommended,
+                )
+                for page in discovery.pages
+            ],
+            skipped=discovery.skipped,
+            truncated=discovery.truncated,
+            truncation_reason=discovery.truncation_reason,
+            selected=[str(url) for url in (audit.config.get("selected") or [])],
+        )
+
+    @api.post("/audits/{audit_id}/confirm", response_model=AuditSummary)
+    async def confirm_discovered_pages(audit_id: str, request: ConfirmRequest) -> AuditSummary:
+        """Queue ordinary page audits for the chosen pages and close the discovery row.
+
+        The row becomes a dispatch (`completed`, `pages_count` = what was queued); the findings
+        land on the page rows, not here. A selection is only accepted from a row that is still
+        waiting and only for pages the discovery offered.
+        """
+        parsed = parse_uuid(audit_id, "audit")
+        try:
+            audit = await confirm_site_pages(parsed, request.pages, settings=get_settings())
+        except LookupError as error:
+            raise HTTPException(status_code=404, detail="audit not found") from error
+        except SelectionStateError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        except SelectionError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from error
         return audit_summary(audit)
 
     @api.post("/audits/{audit_id}/cancel", response_model=AuditSummary)

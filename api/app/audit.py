@@ -402,8 +402,10 @@ def audit_config(
     """What an audit was asked to do, stored with the row before it runs.
 
     `scope` says what the row covers: `page` audits the URL it names, `sitemap` dispatches one page
-    audit per sitemap entry and stops at `pages_limit`. The number is stored so a finished run can
-    be read back as what it was asked for, not as what it happened to do.
+    audit per sitemap entry and stops at `pages_limit`, and `site` discovers a page list first and
+    queues the pages the operator confirms (bounded by the same `pages_limit`). The number is
+    stored so a finished run can be read back as what it was asked for, not as what it happened
+    to do.
     """
     return {
         "viewports": list(settings.viewport_list),
