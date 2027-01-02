@@ -150,9 +150,12 @@ phase that makes them meaningful. Do not add a command to this file that has not
   the row is still `discovered`, validates every URL against the stored list and the cap against
   `config.pages_limit`, then queues ordinary page audits and closes the row as a `completed`
   dispatch; a cancel on `discovered` is immediate because nobody polls `cancel_requested` there.
-  Discovery uses the sitemap when it yields an allowed page and falls back to a deadline-bounded
-  link walk, returning `truncated` with its reason instead of losing what it found. The strict
-  `scope: "sitemap"` run still fails when there is no sitemap — only `site` falls back.
+  Discovery reads the sitemap across its whole index (bounded children and concurrency) and
+  walks links from the start page, merging both and balancing candidates across templates and
+  route sections (`/news`, `/games`, `/*` for one-segment paths) so a single sitemap family
+  cannot fill the list; it returns `truncated` with its reason instead of losing what it found.
+  The strict `scope: "sitemap"` run still reads only the first sitemap children and still fails
+  when there is no sitemap — only `site` falls back and merges.
 - **`stage` names the work in progress, not the work that finished.** `capture`, `facts`, `agents`,
   `chief` and `report` are written when their stage starts, because a stage written after the fact
   tells a polling reader nothing about the run it is watching; the row's terminal `status` is what

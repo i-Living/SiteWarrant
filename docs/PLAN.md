@@ -1014,11 +1014,15 @@ uv run sitewarrant labels --host example.com --out ../benchmark/live/example.jso
 | 8 | Где превью | Отдельный роут `/audits/[id]/pages`: discovery переживает закрытие вкладки |
 
 **Как работает.** `POST /audits` принимает `scope: "site"` (и `max_pages`, 1…50). Воркер при
-`stage: "discover"` вызывает `app/survey.py::run_site_discovery`: discovery берёт записи
-`/sitemap.xml` (как sitemap-прогон), а если sitemap отсутствует, нечитаем, запрещён robots или после
-фильтров пуст — идёт по ссылкам от стартовой страницы (тот же хост, robots.txt, SSRF-guard, до 3
-уровней, до 200 кандидатов, общий дедлайн 60 с, рендер JS-шелла до 3 страниц). Результат —
-`DiscoveryReport` в артефакте `audits/<id>/discovery.json`: `method` (`sitemap` | `links`), `pages`
+`stage: "discover"` вызывает `app/survey.py::run_site_discovery`: discovery читает `/sitemap.xml`
+по всему индексу (до 50 дочерних sitemap с ограниченной конкурентностью, не только первые пять) и
+одновременно обходит ссылки от стартовой страницы (тот же хост, robots.txt, SSRF-guard, до 3
+уровней, до 40 страниц, общий дедлайн 60 с, рендер JS-шелла до 3 страниц; редирект на чужой хост
+отбрасывается). Источники сливаются, дубли убираются по `page_key`, и список балансируется:
+не больше 20 на шаблон и 50 на секцию маршрута (`/news`, `/games`, односегментные пути — один
+бакет `/*`), секции берут по кругу до 200 кандидатов — иначе первая семья sitemap (500 новостей)
+заполняла бы весь список. `method` — `sitemap` | `links` | `both`. Результат —
+`DiscoveryReport` в артефакте `audits/<id>/discovery.json`: `pages`
 (url, `page_key`, шаблон, глубина, источник, `recommended`), `skipped` по причинам, `truncated`.
 Воркер паркует строку в `discovered` без аренды (`repo.finish_discovery`, fencing по `worker_id`) и
 освобождает воркер: пока человек выбирает, лейзу никто не держит и recovery строку не трогает —
@@ -1035,15 +1039,20 @@ uv run sitewarrant labels --host example.com --out ../benchmark/live/example.jso
 (рядом остались «This page» и «Every page in sitemap.xml»); название «Page URL» / «Site URL» и выбор
 10 / 50 меняются по scope. Сабмит «site» ведёт на `/audits/[id]/pages`: страница поллит статус
 строки, показывает список с группами по шаблонам, рекомендованным выбором, счётчиком и кнопкой
-«Audit N pages»; по подтверждению ведёт на `/audits#<id>`. В `/audits` строки `discovered` вынесены
-в секцию «Awaiting selection» со ссылкой «Choose pages →».
+«Audit N pages»; по подтверждению ведёт на `/audits#<id>`. Группы шаблонов больше 4 страниц
+свёрнуты по умолчанию («Show N» / «Hide»), чтобы фиды вроде `/news/*` не приходилось листать;
+при активном фильтре группы раскрываются. В `/audits` строки `discovered` вынесены в секцию
+«Awaiting selection» со ссылкой «Choose pages →».
 
 **Приёмка.** `tests/test_lifecycle.py` (переходы `running → discovered`, `discovered → completed |
 cancelled`, запрет `discovered → running/failed`), `tests/test_survey.py` (scope `site` в API,
-рекомендованный выбор: стартовая первой, до 2 на шаблон, потолок), `tests/integration/test_site_discovery.py`
+рекомендованный выбор: стартовая первой, до 2 на шаблон, потолок; балансировка кандидатов по
+секциям и шаблонам, односегментные маршруты — один бакет), `tests/integration/test_site_discovery.py`
 (сайт без sitemap даёт список по ссылкам, рекомендованный выбор и потолок; подтверждение ставит ровно
 выбранные page-аудиты; чужие URL, пустой выбор и превышение потолка — `422`; повторное подтверждение —
-`409`; сайт с sitemap обнаруживается из sitemap; сайт из одной страницы можно отменить; сайт без
-страниц падает `failed` и ничего не ставит; строка в `queued` не подтверждается), `make check`.
+`409`; сайт с sitemap обнаруживается из sitemap и ссылок (`method: both`); sitemap-индекс читается
+по всем семьям, новости не заполняют список и другие разделы в нём есть; сайт из одной страницы
+можно отменить; сайт без страниц падает `failed` и ничего не ставит; строка в `queued` не
+подтверждается), `make check`.
 
 Изменение не трогает `CRAWL_SOURCES`, поэтому `crawl_digest` и `agent_version` не менялись.

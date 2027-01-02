@@ -51,11 +51,16 @@ from app.crawl.crawler import crawl as crawl_site
 from app.crawl.crawler import normalize_url, policy_for, render_links
 from app.crawl.links import is_crawlable, parse_html, same_host
 from app.crawl.models import CrawlLimits, CrawlReport
-from app.crawl.sitemap import sitemap_urls
+from app.crawl.sitemap import SITEMAP_REFUSED, locs, sitemap_urls
 from app.crawl.templates import template_pattern
 from app.storage import repo
 from app.tools.http_get import HttpGetBlocked, HttpGetFailed, http_get, is_html
-from app.tools.robots import fetch_robots, robots_hop_check
+from app.tools.robots import (
+    RobotsDisallowed,
+    RobotsUnavailable,
+    fetch_robots,
+    robots_hop_check,
+)
 
 FAILURE_CHARS = 300
 
@@ -448,13 +453,25 @@ async def run_sitemap_audit(
 SITE_DEFAULT_PAGES = SITEMAP_DEFAULT_PAGES
 SITE_MAX_PAGES = SITEMAP_MAX_PAGES
 SITE_MAX_CANDIDATES = 200
+# A template or a path section must not fill the list: a sitemap orders entries by family, so the
+# first N entries of a 500-page news sitemap would be N news pages and nothing else.
+SITE_MAX_PER_TEMPLATE = 20
+SITE_MAX_PER_SECTION = 50
+SITE_RECOMMEND_PER_TEMPLATE = 2
 SITE_MAX_DEPTH = 3
 SITE_MAX_RENDERED = 3
+SITE_LINK_MAX_PAGES = 40
 SITE_TIMEOUT_S = 60.0
-SITE_PER_TEMPLATE = 2
+# The sitemap phase gets its own share of the deadline so an index of dozens of children cannot
+# leave the link walk with no time at all.
+SITE_SITEMAP_BUDGET_S = 25.0
+SITE_SITEMAP_MAX_CHILDREN = 50
+SITE_SITEMAP_CONCURRENCY = 10
+SITEMAP_FETCH_TIMEOUT_S = 8.0
 DISCOVERY_ARTIFACT = "discovery.json"
 
 DiscoverySource = Literal["start", "link", "sitemap"]
+DiscoveryMethod = Literal["sitemap", "links", "both"]
 
 
 class DiscoveryFailed(RuntimeError):
@@ -484,15 +501,16 @@ class PageCandidate(BaseModel):
 class DiscoveryReport(BaseModel):
     """The candidate pages of a site run, before any of them is audited.
 
-    `method` says where the list came from: `sitemap` when the site published entries this run
-    could read, `links` when discovery had to walk the start page's links instead. `truncated`
-    is explicit because a shorter list that looks complete is the lie here.
+    `method` says where the list came from: `sitemap` when only sitemap entries were offered,
+    `links` when discovery had to walk the start page's links alone, `both` when the sitemap was
+    readable and the links were walked too. `truncated` is explicit because a shorter list that
+    looks complete is the lie here.
     """
 
     site: str
     start_url: str
     discovered_at: datetime
-    method: Literal["sitemap", "links"]
+    method: DiscoveryMethod
     max_pages: int
     pages: list[PageCandidate] = Field(default_factory=list)
     skipped: dict[str, int] = Field(default_factory=dict)
@@ -512,11 +530,78 @@ def mark_recommended(pages: Sequence[PageCandidate], *, max_pages: int) -> list[
     for page in ordered:
         if len(chosen) >= max_pages:
             break
-        if per_template[page.template] >= SITE_PER_TEMPLATE:
+        if per_template[page.template] >= SITE_RECOMMEND_PER_TEMPLATE:
             continue
         per_template[page.template] += 1
         chosen.add(page.page_key)
     return [page.model_copy(update={"recommended": page.page_key in chosen}) for page in pages]
+
+
+def section_of(url: str) -> str:
+    """The bucket a URL's route belongs to for balancing: `/`, `/news`, `/games`, or `/*`.
+
+    A one-segment path is a top-level route, and on a site with profile pages (`/nickname`) a
+    thousand of them are one bucket, not a thousand sections: counting each as its own section
+    would let the profile pages take every slot of the list. Multi-segment paths are grouped by
+    their first segment (`/games/dota` is the `/games` section).
+    """
+    segments = [segment for segment in (urlsplit(url).path or "/").split("/") if segment]
+    if not segments:
+        return "/"
+    if len(segments) == 1:
+        return "/*"
+    return "/" + segments[0].lower()
+
+
+def limit_candidates(
+    pages: Sequence[PageCandidate],
+    *,
+    max_candidates: int = SITE_MAX_CANDIDATES,
+    per_template: int = SITE_MAX_PER_TEMPLATE,
+    per_section: int = SITE_MAX_PER_SECTION,
+) -> list[PageCandidate]:
+    """Keep the candidate list diverse instead of taking the first N entries.
+
+    Within a section, templates take turns up to `per_template`; sections then take turns up to
+    `max_candidates`. The start page is kept first, and no template or section can fill the list.
+    """
+    ordered = sorted(pages, key=lambda page: 0 if page.source == "start" else 1)
+    sections: dict[str, list[PageCandidate]] = {}
+    for page in ordered:
+        sections.setdefault(section_of(page.url), []).append(page)
+    balanced: dict[str, list[PageCandidate]] = {}
+    for name, items in sections.items():
+        by_template: dict[str, list[PageCandidate]] = {}
+        for page in items:
+            by_template.setdefault(page.template, []).append(page)
+        picked: list[PageCandidate] = []
+        index = 0
+        while len(picked) < per_section:
+            added = False
+            for queue in by_template.values():
+                if index < len(queue) and index < per_template:
+                    picked.append(queue[index])
+                    added = True
+                    if len(picked) >= per_section:
+                        break
+            if not added:
+                break
+            index += 1
+        balanced[name] = picked
+    selected: list[PageCandidate] = []
+    index = 0
+    while len(selected) < max_candidates:
+        added = False
+        for queue in balanced.values():
+            if index < len(queue):
+                selected.append(queue[index])
+                added = True
+                if len(selected) >= max_candidates:
+                    break
+        if not added:
+            break
+        index += 1
+    return selected
 
 
 def discovery_key(audit_id: uuid.UUID) -> str:
@@ -527,50 +612,119 @@ def read_discovery(audit_id: uuid.UUID) -> DiscoveryReport:
     return DiscoveryReport.model_validate_json(read_artifact(discovery_key(audit_id)))
 
 
+async def _sitemap_document(
+    candidate_url: str,
+    *,
+    host: str,
+    settings: Settings,
+    allowed_private_hosts: frozenset[str],
+    hop_check: Callable[[str], Awaitable[None]] | None,
+    timeout_s: float,
+) -> str | None:
+    """Fetch one sitemap document, staying on the audited host and inside the shared policy."""
+
+    async def stay_on_host(url: str) -> None:
+        if not same_host(url, host):
+            raise HttpGetBlocked(f"{url} leaves the audited host {host}")
+        if hop_check is not None:
+            await hop_check(url)
+
+    try:
+        async with asyncio.timeout(timeout_s):
+            response = await http_get(
+                candidate_url,
+                user_agent=settings.user_agent,
+                allowed_private_hosts=allowed_private_hosts,
+                timeout_s=timeout_s,
+                hop_check=stay_on_host,
+            )
+    except (*SITEMAP_REFUSED, TimeoutError):
+        return None
+    if response.status_code >= 400 or response.truncated:
+        return None
+    return response.text
+
+
 async def _sitemap_candidates(
     url: str,
     *,
-    max_pages: int,
     settings: Settings,
     allowed_private_hosts: frozenset[str],
     ignore_robots: bool,
-) -> list[PageCandidate]:
-    """Entries of `/sitemap.xml` this run may offer, or an empty list when there is no usable
-    sitemap (absent, unreadable, disallowed by robots, or not yielding an allowed page).
+    deadline: float,
+) -> tuple[list[PageCandidate], str | None, Counter[str]]:
+    """Entries of the site's sitemap this run may offer, read across the whole sitemap index.
 
-    Discovery treats a missing sitemap as "try links instead" — the sitemap is an accelerator
-    here, not the thing that was asked for; the strict `scope: "sitemap"` run keeps its own
-    error on an empty sitemap.
+    The strict sitemap scope reads the first five children of an index; a real site may publish
+    dozens (news, games, help, articles...) and taking only the first family is how a discovery
+    list ends up as 200 news pages and nothing else. Children are fetched with a small
+    concurrency and their entries are deduplicated here; balancing the list is the caller's job.
     """
-    timeout_s = settings.page_timeout_ms / 1000
-    parts = urlsplit(url)
-    origin = f"{parts.scheme}://{parts.netloc.strip()}/"
+    host = (urlsplit(url).hostname or "").lower()
+    skipped: Counter[str] = Counter()
     hop_check = (
         None
         if ignore_robots
         else robots_hop_check(settings.user_agent, allowed_private_hosts=allowed_private_hosts)
     )
-    try:
-        async with asyncio.timeout(SITEMAP_TIMEOUT_S):
-            entries = await sitemap_urls(
-                url,
-                user_agent=settings.user_agent,
-                allowed_private_hosts=allowed_private_hosts,
-                timeout_s=timeout_s,
-                hop_check=hop_check,
-            )
-            if not entries and page_key(origin) != page_key(url):
-                entries = await sitemap_urls(
-                    origin,
-                    user_agent=settings.user_agent,
+    parts = urlsplit(url)
+    roots = [f"{url.split('?', 1)[0].rstrip('/')}/sitemap.xml"]
+    origin = f"{parts.scheme}://{parts.netloc.strip()}/sitemap.xml"
+    if origin != roots[0]:
+        roots.append(origin)
+    text: str | None = None
+    for candidate in roots:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return [], "deadline", skipped
+        text = await _sitemap_document(
+            candidate,
+            host=host,
+            settings=settings,
+            allowed_private_hosts=allowed_private_hosts,
+            hop_check=hop_check,
+            timeout_s=min(SITEMAP_FETCH_TIMEOUT_S, remaining),
+        )
+        if text is not None:
+            break
+    if text is None:
+        return [], None, skipped
+    entries, is_index = locs(text)
+    truncation_reason: str | None = None
+    if is_index:
+        children = [child for child in entries if same_host(child, host)]
+        if len(children) > SITE_SITEMAP_MAX_CHILDREN:
+            skipped["sitemap_children"] += len(children) - SITE_SITEMAP_MAX_CHILDREN
+            children = children[:SITE_SITEMAP_MAX_CHILDREN]
+            truncation_reason = "candidate_limit"
+        semaphore = asyncio.Semaphore(SITE_SITEMAP_CONCURRENCY)
+        timed_out = False
+
+        async def fetch_child(child: str) -> list[str]:
+            nonlocal timed_out
+            async with semaphore:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    timed_out = True
+                    return []
+                child_text = await _sitemap_document(
+                    child,
+                    host=host,
+                    settings=settings,
                     allowed_private_hosts=allowed_private_hosts,
-                    timeout_s=timeout_s,
                     hop_check=hop_check,
+                    timeout_s=min(SITEMAP_FETCH_TIMEOUT_S, remaining),
                 )
-    except TimeoutError:
-        return []
-    if not entries:
-        return []
+                if child_text is None:
+                    skipped["sitemap_unreadable"] += 1
+                    return []
+                child_locs, child_is_index = locs(child_text)
+                return [] if child_is_index else child_locs
+
+        results = await asyncio.gather(*(fetch_child(child) for child in children))
+        if timed_out:
+            truncation_reason = "deadline"
+        entries = [entry for result in results for entry in result]
     policy = (
         None
         if ignore_robots
@@ -578,47 +732,53 @@ async def _sitemap_candidates(
             url, settings.user_agent, allowed_private_hosts=allowed_private_hosts
         )
     )
-    picked = select_sitemap_pages(
-        url,
-        entries,
-        max_pages=SITE_MAX_CANDIDATES,
-        policy=policy,
-        user_agent=settings.user_agent,
-    )
-    start_key = page_key(normalize_url(url))
-    return [
-        PageCandidate(
-            url=candidate,
-            page_key=page_key(candidate),
-            template=template_pattern(candidate),
-            depth=None,
-            source="start" if page_key(candidate) == start_key else "sitemap",
+    seen: set[str] = set()
+    pages: list[PageCandidate] = []
+    for entry in entries:
+        candidate = normalize_url(entry)
+        if not is_crawlable(candidate) or not same_host(candidate, host):
+            continue
+        if policy is not None and not policy.can_fetch(candidate, settings.user_agent):
+            skipped["robots"] += 1
+            continue
+        key = page_key(candidate)
+        if key in seen:
+            continue
+        seen.add(key)
+        pages.append(
+            PageCandidate(
+                url=candidate,
+                page_key=key,
+                template=template_pattern(candidate),
+                depth=None,
+                source="sitemap",
+            )
         )
-        for candidate in picked
-    ]
+    return pages, truncation_reason, skipped
 
 
 async def _link_candidates(
     url: str,
     *,
-    max_pages: int,
     settings: Settings,
     allowed_private_hosts: frozenset[str],
     ignore_robots: bool,
-    deadline_s: float = SITE_TIMEOUT_S,
-) -> DiscoveryReport:
-    """Bounded BFS over the start page's links, used when the site has no readable sitemap.
+    deadline: float,
+    max_pages: int = SITE_LINK_MAX_PAGES,
+) -> tuple[list[PageCandidate], Counter[str], str | None, str | None]:
+    """Bounded BFS over the start page's links.
 
-    Nothing outside the audited host is fetched, robots.txt is consulted per URL and the SSRF
-    guard applies to every request, as in the crawler. The deadline is checked inside the walk
-    instead of around it, so a slow site still answers with what it found and says it stopped
-    early instead of losing the whole discovery to a timeout.
+    Used both on its own (no sitemap) and next to a sitemap, because the navigation of the start
+    page names the sections a sitemap family list may bury. Nothing outside the audited host is
+    fetched, robots.txt is consulted per URL and the SSRF guard applies to every request. The
+    deadline is checked inside the walk instead of around it, so a slow site still answers with
+    what it found and says it stopped early. Returns pages, skipped counts, truncation reason and
+    the start page's failure reason (None when it could be read).
     """
     start = normalize_url(url)
     host = urlsplit(start).hostname or ""
     if not host:
-        raise DiscoveryFailed(f"{start} has no host to crawl")
-    deadline = time.monotonic() + deadline_s
+        return [], Counter(), None, "no host"
     hop_check = (
         None
         if ignore_robots
@@ -630,13 +790,11 @@ async def _link_candidates(
     skipped: Counter[str] = Counter()
     policies: dict[str, Protego | None] = {}
     rendered = 0
-    truncated = False
     truncation_reason: str | None = None
     start_failed: str | None = None
 
-    while queue and len(pages) < SITE_MAX_CANDIDATES:
+    while queue and len(pages) < max_pages:
         if time.monotonic() >= deadline:
-            truncated = True
             truncation_reason = "deadline"
             break
         candidate_url, depth, source = queue.popleft()
@@ -645,12 +803,18 @@ async def _link_candidates(
             continue
         seen.add(key)
         if not ignore_robots:
-            policy = await policy_for(
-                candidate_url,
-                settings,
-                allowed_private_hosts=allowed_private_hosts,
-                cache=policies,
-            )
+            try:
+                policy = await policy_for(
+                    candidate_url,
+                    settings,
+                    allowed_private_hosts=allowed_private_hosts,
+                    cache=policies,
+                )
+            except RobotsUnavailable:
+                skipped["robots_unavailable"] += 1
+                if source == "start":
+                    start_failed = "robots_unavailable"
+                continue
             if policy is not None and not policy.can_fetch(candidate_url, settings.user_agent):
                 skipped["robots"] += 1
                 if source == "start":
@@ -671,13 +835,23 @@ async def _link_candidates(
             if source == "start":
                 start_failed = "blocked"
             continue
+        except RobotsDisallowed:
+            # A redirect hop to a URL robots.txt refuses: the fetch is refused, not a finding.
+            skipped["robots"] += 1
+            if source == "start":
+                start_failed = "robots"
+            continue
+        except RobotsUnavailable:
+            skipped["robots_unavailable"] += 1
+            if source == "start":
+                start_failed = "robots_unavailable"
+            continue
         except HttpGetFailed:
             skipped["fetch_failed"] += 1
             if source == "start":
                 start_failed = "fetch_failed"
             continue
         except TimeoutError:
-            truncated = True
             truncation_reason = "deadline"
             if source == "start":
                 start_failed = "deadline"
@@ -686,6 +860,12 @@ async def _link_candidates(
             skipped[f"http_{response.status_code}"] += 1
             if source == "start":
                 start_failed = f"http_{response.status_code}"
+            continue
+        if not same_host(response.url, host):
+            # A redirect left the audited host: the destination is not this site's page.
+            skipped["offsite_redirect"] += 1
+            if source == "start":
+                start_failed = "offsite_redirect"
             continue
         if not is_html(response.content_type):
             skipped["not_html"] += 1
@@ -723,23 +903,9 @@ async def _link_candidates(
             if same_host(link, host):
                 queue.append((link, depth + 1, "link"))
 
-    if not pages:
-        reason = start_failed or "no readable page"
-        raise DiscoveryFailed(f"start URL {start} could not be discovered: {reason}")
-    if queue and len(pages) >= SITE_MAX_CANDIDATES:
-        truncated = True
-        truncation_reason = truncation_reason or "candidate_limit"
-    return DiscoveryReport(
-        site=host,
-        start_url=start,
-        discovered_at=datetime.now(UTC),
-        method="links",
-        max_pages=max_pages,
-        pages=mark_recommended(pages, max_pages=max_pages),
-        skipped={key: count for key, count in sorted(skipped.items()) if count},
-        truncated=truncated,
-        truncation_reason=truncation_reason,
-    )
+    if queue and len(pages) >= max_pages and truncation_reason is None:
+        truncation_reason = "candidate_limit"
+    return pages, skipped, truncation_reason, start_failed
 
 
 async def discover_site_pages(
@@ -750,31 +916,74 @@ async def discover_site_pages(
     allowed_private_hosts: frozenset[str],
     ignore_robots: bool = False,
 ) -> DiscoveryReport:
-    """The candidate pages of a site run: sitemap entries when the site publishes them, links
-    walked from the start page when it does not."""
+    """The candidate pages of a site run.
+
+    Two sources are combined: the site's sitemap (read across the whole index) and a bounded walk
+    of the start page's links. A sitemap gives breadth the walk cannot reach, the walk gives the
+    start page's own navigation when a sitemap is absent or lists one family only. Candidates are
+    deduplicated and balanced across templates and sections so no single family fills the list.
+    """
     host = (urlsplit(url).hostname or "").lower()
-    sitemap_pages = await _sitemap_candidates(
+    started = time.monotonic()
+    deadline = started + SITE_TIMEOUT_S
+    skipped: Counter[str] = Counter()
+    truncated_reasons: list[str] = []
+
+    sitemap_pages, sitemap_reason, sitemap_skipped = await _sitemap_candidates(
         url,
-        max_pages=max_pages,
         settings=settings,
         allowed_private_hosts=allowed_private_hosts,
         ignore_robots=ignore_robots,
+        deadline=min(deadline, started + SITE_SITEMAP_BUDGET_S),
     )
-    if sitemap_pages:
-        return DiscoveryReport(
-            site=host,
-            start_url=normalize_url(url),
-            discovered_at=datetime.now(UTC),
-            method="sitemap",
-            max_pages=max_pages,
-            pages=mark_recommended(sitemap_pages, max_pages=max_pages),
-        )
-    return await _link_candidates(
+    skipped.update(sitemap_skipped)
+    if sitemap_reason is not None:
+        truncated_reasons.append(sitemap_reason)
+
+    link_pages, link_skipped, link_reason, start_failed = await _link_candidates(
         url,
-        max_pages=max_pages,
         settings=settings,
         allowed_private_hosts=allowed_private_hosts,
         ignore_robots=ignore_robots,
+        deadline=deadline,
+    )
+    skipped.update(link_skipped)
+    if link_reason is not None:
+        truncated_reasons.append(link_reason)
+    if start_failed is not None:
+        skipped[f"start_{start_failed}"] += 1
+    if not link_pages and not sitemap_pages:
+        reason = start_failed or "no readable page"
+        raise DiscoveryFailed(f"start URL {normalize_url(url)} could not be discovered: {reason}")
+
+    merged: list[PageCandidate] = []
+    seen: set[str] = set()
+    for page in [*link_pages, *sitemap_pages]:
+        if page.page_key in seen:
+            continue
+        seen.add(page.page_key)
+        merged.append(page)
+    if len(merged) > SITE_MAX_CANDIDATES:
+        truncated_reasons.append("candidate_limit")
+    balanced = limit_candidates(merged)
+    method: DiscoveryMethod
+    if sitemap_pages and link_pages:
+        method = "both"
+    elif sitemap_pages:
+        method = "sitemap"
+    else:
+        method = "links"
+    truncation_reason = truncated_reasons[0] if truncated_reasons else None
+    return DiscoveryReport(
+        site=host,
+        start_url=normalize_url(url),
+        discovered_at=datetime.now(UTC),
+        method=method,
+        max_pages=max_pages,
+        pages=mark_recommended(balanced, max_pages=max_pages),
+        skipped={key: count for key, count in sorted(skipped.items()) if count},
+        truncated=truncation_reason is not None,
+        truncation_reason=truncation_reason,
     )
 
 

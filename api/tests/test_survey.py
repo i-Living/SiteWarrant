@@ -19,9 +19,11 @@ from app.core.report import (
 )
 from app.survey import (
     PageCandidate,
+    limit_candidates,
     mark_recommended,
     merge_agents,
     merge_reports,
+    section_of,
     select_sitemap_pages,
 )
 
@@ -333,3 +335,37 @@ def test_no_recommendation_exceeds_the_run_cap() -> None:
     marked = mark_recommended(pages, max_pages=4)
 
     assert sum(1 for page in marked if page.recommended) == 4
+
+
+def test_candidates_are_balanced_across_sections_instead_of_taking_the_first_family() -> None:
+    """A sitemap lists its families in order; the candidate list must not be only the first one."""
+    pages = (
+        [candidate("https://example.test/", source="start")]
+        + [candidate(f"https://example.test/news/{index}") for index in range(1, 11)]
+        + [candidate(f"https://example.test/games/{index}") for index in range(1, 6)]
+        + [candidate(f"https://example.test/nick{index}") for index in range(1, 4)]
+    )
+
+    limited = limit_candidates(pages, max_candidates=6, per_template=2, per_section=3)
+
+    sections = [section_of(page.url) for page in limited]
+    assert limited[0].url == "https://example.test/"
+    assert len(limited) == 6
+    assert sections.count("/news") == 2, "a template cap keeps news from taking the list"
+    assert set(sections) == {"/", "/news", "/games", "/*"}
+
+
+def test_a_single_family_cannot_fill_the_candidate_list() -> None:
+    pages = [candidate(f"https://example.test/news/{index}") for index in range(1, 21)]
+
+    limited = limit_candidates(pages, max_candidates=10, per_template=20, per_section=4)
+
+    assert len(limited) == 4
+
+
+def test_single_segment_routes_share_one_bucket() -> None:
+    """A thousand profile pages at `/nickname` are one route family, not a thousand sections."""
+    assert section_of("https://example.test/") == "/"
+    assert section_of("https://example.test/Nikichar") == "/*"
+    assert section_of("https://example.test/news/18888") == "/news"
+    assert section_of("https://example.test/Games/dota") == "/games"

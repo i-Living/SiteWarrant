@@ -13,6 +13,9 @@ import type { AuditSummary, Discovery } from "../../../lib/audits";
 import { splitSite } from "../../../lib/format";
 
 const POLL_MS = 1500;
+// A template with more pages than this starts collapsed: news feeds and catalogues can run to
+// dozens of entries, and a page of them is longer than the routes around them.
+const COLLAPSED_GROUP_SIZE = 4;
 
 export default function ChoosePagesPage() {
   const params = useParams<{ id: string }>();
@@ -21,6 +24,7 @@ export default function ChoosePagesPage() {
   const [summary, setSummary] = useState<AuditSummary | null>(null);
   const [discovery, setDiscovery] = useState<Discovery | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [filter, setFilter] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -126,6 +130,18 @@ export default function ChoosePagesPage() {
     }
     return [...byTemplate.entries()];
   }, [discovery, filter]);
+
+  function toggleExpanded(template: string) {
+    setExpanded((current) => {
+      const next = new Set(current);
+      if (next.has(template)) {
+        next.delete(template);
+      } else {
+        next.add(template);
+      }
+      return next;
+    });
+  }
 
   function togglePage(url: string) {
     setSelected((current) => {
@@ -265,9 +281,11 @@ export default function ChoosePagesPage() {
             </span>
             <span aria-hidden="true">·</span>
             <span>
-              {discovery.method === "sitemap"
-                ? "from sitemap.xml"
-                : "by following links"}
+              {discovery.method === "both"
+                ? "from sitemap.xml and followed links"
+                : discovery.method === "sitemap"
+                  ? "from sitemap.xml"
+                  : "by following links"}
             </span>
           </>
         )}
@@ -415,6 +433,10 @@ export default function ChoosePagesPage() {
               const groupSelected = urls.filter((url) =>
                 selected.has(url),
               ).length;
+              const filtering = filter.trim() !== "";
+              const collapsible =
+                pages.length > COLLAPSED_GROUP_SIZE && !filtering;
+              const open = !collapsible || expanded.has(template);
               return (
                 <Card key={template} className="gap-0 overflow-hidden py-0">
                   <div className="flex flex-wrap items-center gap-3 border-b border-border bg-muted/30 px-4 py-2">
@@ -434,44 +456,56 @@ export default function ChoosePagesPage() {
                     <Badge variant="muted" className="ml-auto text-[10px]">
                       {groupSelected} of {pages.length} selected
                     </Badge>
+                    {collapsible && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => toggleExpanded(template)}
+                        aria-expanded={open}
+                      >
+                        {open ? "Hide" : `Show ${pages.length}`}
+                      </Button>
+                    )}
                   </div>
-                  <ul>
-                    {pages.map((page) => {
-                      const checked = selected.has(page.url);
-                      return (
-                        <li
-                          key={page.url}
-                          className="flex items-start gap-2.5 border-b border-border/60 px-4 py-2 last:border-b-0"
-                        >
-                          <input
-                            type="checkbox"
-                            className="mt-0.5 size-4 shrink-0 accent-foreground"
-                            checked={checked}
-                            onChange={() => togglePage(page.url)}
-                            disabled={
-                              submitting ||
-                              (!checked && selected.size >= maxPages)
-                            }
-                            aria-label={`Select ${page.url}`}
-                          />
-                          <div className="min-w-0 flex-1">
-                            <p className="text-sm break-all">{page.url}</p>
-                            <p className="mt-0.5 text-[11px] text-muted-foreground">
-                              {page.source === "start"
-                                ? "submitted page"
-                                : page.source === "sitemap"
-                                  ? "from sitemap"
-                                  : "found via link"}
-                              {page.depth !== null && (
-                                <> · depth {page.depth}</>
-                              )}
-                              {page.recommended && <> · recommended</>}
-                            </p>
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
+                  {open && (
+                    <ul>
+                      {pages.map((page) => {
+                        const checked = selected.has(page.url);
+                        return (
+                          <li
+                            key={page.url}
+                            className="flex items-start gap-2.5 border-b border-border/60 px-4 py-2 last:border-b-0"
+                          >
+                            <input
+                              type="checkbox"
+                              className="mt-0.5 size-4 shrink-0 accent-foreground"
+                              checked={checked}
+                              onChange={() => togglePage(page.url)}
+                              disabled={
+                                submitting ||
+                                (!checked && selected.size >= maxPages)
+                              }
+                              aria-label={`Select ${page.url}`}
+                            />
+                            <div className="min-w-0 flex-1">
+                              <p className="text-sm break-all">{page.url}</p>
+                              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                                {page.source === "start"
+                                  ? "submitted page"
+                                  : page.source === "sitemap"
+                                    ? "from sitemap"
+                                    : "found via link"}
+                                {page.depth !== null && (
+                                  <> · depth {page.depth}</>
+                                )}
+                                {page.recommended && <> · recommended</>}
+                              </p>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
                 </Card>
               );
             })}

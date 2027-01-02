@@ -62,6 +62,45 @@ def empty_site(origin: str) -> dict[str, Route]:
     return {}
 
 
+def indexed_sitemap_site(origin: str) -> dict[str, Route]:
+    """A sitemap index whose first child is a big news family and later children are routes."""
+    routes: dict[str, Route] = {
+        "/robots.txt": (200, {"Content-Type": "text/plain"}, b"User-agent: *\nAllow: /\n"),
+        "/": (200, {}, html_page("home", ["/about.html"])),
+        "/about.html": (200, {}, html_page("about", [])),
+        "/sitemap.xml": (
+            200,
+            {"Content-Type": "application/xml"},
+            (
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+                f"<sitemap><loc>{origin}/sitemap/news.xml</loc></sitemap>"
+                f"<sitemap><loc>{origin}/sitemap/games.xml</loc></sitemap>"
+                f"<sitemap><loc>{origin}/sitemap/help.xml</loc></sitemap>"
+                "</sitemapindex>"
+            ).encode(),
+        ),
+    }
+    families = {
+        "news": [f"{origin}/news/{index}.html" for index in range(1, 31)],
+        "games": [f"{origin}/games/game-{index}.html" for index in range(1, 6)],
+        "help": [f"{origin}/help/{index}.html" for index in range(1, 3)],
+    }
+    for name, locs in families.items():
+        body = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+            + "".join(f"<url><loc>{loc}</loc></url>" for loc in locs)
+            + "</urlset>"
+        ).encode()
+        routes[f"/sitemap/{name}.xml"] = (
+            200,
+            {"Content-Type": "application/xml"},
+            body,
+        )
+    return routes
+
+
 async def client() -> httpx.AsyncClient:
     return httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app),
@@ -208,11 +247,11 @@ async def test_a_site_with_a_sitemap_discovers_from_the_sitemap() -> None:
         assert discovered.status_code == 200, discovered.text
         body = discovered.json()
         assert body["status"] == lifecycle.DISCOVERED
-        assert body["method"] == "sitemap"
+        assert body["method"] == "both"
         assert len(body["pages"]) >= 2
         assert body["pages"][0]["url"] == FIXTURE_URL, "the submitted URL is offered first"
-        assert any(page["source"] == "sitemap" for page in body["pages"])
-        assert all(page["depth"] is None for page in body["pages"])
+        assert any(page["source"] == "link" for page in body["pages"])
+        assert all(page["depth"] is None or page["source"] != "sitemap" for page in body["pages"])
 
         confirmed = await http.post(
             f"/audits/{audit_id}/confirm", json={"pages": [body["pages"][0]["url"]]}
@@ -281,3 +320,27 @@ async def test_a_queued_site_run_cannot_be_confirmed_and_cancels_cleanly(site: S
             for row in leftovers:
                 await session.execute(delete(Audit).where(Audit.id == row.id))
             await session.commit()
+
+
+@pytest.mark.parametrize("site", [indexed_sitemap_site], indirect=True)
+async def test_a_sitemap_index_is_read_across_families_and_news_does_not_fill_the_list(
+    site: Site,
+) -> None:
+    """The first sitemap child may be a 500-page news family; later children are routes too."""
+    await clear_queue()
+    async with await client() as http:
+        audit_id = await start_site_run(http, site.url("/"), max_pages=10)
+
+        assert await run_once(context_for(get_settings())) is True
+        body = (await http.get(f"/audits/{audit_id}/pages")).json()
+
+    assert body["method"] == "both"
+    urls = [page["url"] for page in body["pages"]]
+    news = [url for url in urls if "/news/" in url]
+    games = [url for url in urls if "/games/" in url]
+    help_pages = [url for url in urls if "/help/" in url]
+    assert urls[0] == site.url("/")
+    assert set(games) == {site.url(f"/games/game-{index}.html") for index in range(1, 6)}
+    assert set(help_pages) == {site.url(f"/help/{index}.html") for index in (1, 2)}
+    assert len(news) == 20, "the template cap keeps news from crowding the list"
+    assert len(urls) <= 200
