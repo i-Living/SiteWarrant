@@ -16,11 +16,18 @@ runner over a frozen corpus, fixes with re-audits and a measured fix-acceptance 
 with measured tokens. Since 2026-11-15 the audit runs in a separate worker process off a
 Postgres queue (§19): `POST /audits` only writes a `queued` row. `web/`
 is a closed Next.js interface: a ledger of audited hosts, one page per host, a list of current and
-recent runs (queued, running with its stage, finished), a run form that audits one page or walks the
-site's `sitemap.xml` (ten pages by default, fifty at most), a per-host dashboard of stored runs
+recent runs (queued, running with its stage, awaiting selection, finished), a run form that audits
+one page, discovers a whole site for page-by-page selection (`scope: "site"`), or walks the site's
+`sitemap.xml` directly (ten pages by default, fifty at most), a per-host dashboard of stored runs
 (severity trend, opened/closed, categories, tokens; `web/app/sites/[host]/dashboard`), the stored
 report, and a login gate in `web/middleware.ts`. `infra/` brings up Postgres and a fixture site with ten planted defects,
 and `infra/demo.yml` runs the API and the worker on loopback.
+
+Since 2027-01-02 `POST /audits` also accepts `scope: "site"`: the worker discovers a page list
+(`/sitemap.xml` when readable, links walked from the start page otherwise), parks the row in
+`discovered` without a lease, `GET /audits/{id}/pages` returns the candidates and
+`POST /audits/{id}/confirm` queues only the pages the operator chose; `web/app/audits/[id]/pages`
+is the selection screen and is the form's default scope (PLAN §21).
 
 Still open, and the plan says so in each case:
 
@@ -136,6 +143,19 @@ phase that makes them meaningful. Do not add a command to this file that has not
   transaction is open the page insert holds a key-share lock on the audit row, so
   `requeue_expired`'s `FOR UPDATE ... SKIP LOCKED` skips it: recovery cannot requeue a run that is
   still writing, and the check covers the windows before and after the transaction.
+- **A site run discovers before it queues, and the discovery row holds no lease.** `scope: "site"`
+  parks in `discovered` once the candidate list is written (`audits/<id>/discovery.json`):
+  `discovered` is neither `running` (recovery would requeue it) nor terminal (cancel still
+  applies), so the worker is free while the operator chooses. `confirm` locks the row, checks
+  the row is still `discovered`, validates every URL against the stored list and the cap against
+  `config.pages_limit`, then queues ordinary page audits and closes the row as a `completed`
+  dispatch; a cancel on `discovered` is immediate because nobody polls `cancel_requested` there.
+  Discovery reads the sitemap across its whole index (bounded children and concurrency) and
+  walks links from the start page, merging both and balancing candidates across templates and
+  route sections (`/news`, `/games`, `/*` for one-segment paths) so a single sitemap family
+  cannot fill the list; it returns `truncated` with its reason instead of losing what it found.
+  The strict `scope: "sitemap"` run still reads only the first sitemap children and still fails
+  when there is no sitemap — only `site` falls back and merges.
 - **`stage` names the work in progress, not the work that finished.** `capture`, `facts`, `agents`,
   `chief` and `report` are written when their stage starts, because a stage written after the fact
   tells a polling reader nothing about the run it is watching; the row's terminal `status` is what
@@ -269,8 +289,8 @@ What exists today:
 api/app/api/       FastAPI app: health, create audit, fetch stored report
 api/app/core/      config, database engine, ORM models, report schema, agent_version, page_key
 api/app/crawl/     crawler (BFS, limits), links, sitemap, template clustering, crawl report, digest
-api/app/survey.py  a site-level audit: crawl and merge (CLI `survey`), and the sitemap dispatch a
-                   `scope: "sitemap"` run executes
+api/app/survey.py  a site-level audit: crawl and merge (CLI `survey`), the sitemap dispatch, and
+                   the site discovery (`scope: "site"`) that parks a page list for selection
 api/app/rules/     catalog.py (10 rules), engine.py (facts to findings), corpus, store (pgvector)
 api/app/agents/    specs, prompts/, runner (budgeted loop), validator, orchestrator, llm client
 api/app/chief/     anchor (where a finding lives), cluster (dedupe, root causes, priority) and

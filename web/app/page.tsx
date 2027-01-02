@@ -142,7 +142,7 @@ export default async function Page({
                 No host has been audited yet.
               </p>
               <p className="mt-1 text-xs text-muted-foreground">
-                Point SiteWarrant at a page or a sitemap and the ledger fills
+                Point SiteWarrant at a page or a whole site and the ledger fills
                 itself.
               </p>
             </div>

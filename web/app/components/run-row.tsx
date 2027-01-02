@@ -17,14 +17,22 @@ export function RunRow({
 }) {
   const running = audit.status === "running";
   const queued = audit.status === "queued";
-  // A sitemap run is a dispatch row: it has no report of its own, and the page audits it queued
-  // carry the findings. Saying so is the difference between "nothing found" and "ten pages queued".
-  const sitemapNote =
-    audit.scope !== "sitemap"
-      ? null
-      : queued || running
-        ? "sitemap dispatch"
-        : `sitemap · ${audit.pages_count} ${audit.pages_count === 1 ? "page" : "pages"} queued`;
+  const discovered = audit.status === "discovered";
+  // A dispatch row has no report of its own: the page audits it queued carry the findings.
+  // Saying so is the difference between "nothing found" and "ten pages queued". A site run
+  // that is waiting for a selection says that instead of looking finished.
+  const dispatchNote =
+    audit.scope === "site"
+      ? discovered
+        ? "site discovery · waiting for selection"
+        : queued || running
+          ? "site discovery"
+          : `site · ${audit.pages_count} ${audit.pages_count === 1 ? "page" : "pages"} queued`
+      : audit.scope !== "sitemap"
+        ? null
+        : queued || running
+          ? "sitemap dispatch"
+          : `sitemap · ${audit.pages_count} ${audit.pages_count === 1 ? "page" : "pages"} queued`;
 
   return (
     <div
@@ -49,6 +57,11 @@ export function RunRow({
               {audit.stage != null && <> · stage {audit.stage}</>}
               {audit.cancel_requested && <> · stopping after this stage</>}
             </>
+          ) : discovered ? (
+            <>
+              discovered {formatRelative(audit.started_at, now)} · waiting for
+              page selection
+            </>
           ) : (
             <>
               {formatRelative(audit.finished_at ?? audit.started_at, now)}
@@ -57,7 +70,7 @@ export function RunRow({
               )}
             </>
           )}
-          {sitemapNote !== null && <> · {sitemapNote}</>}
+          {dispatchNote !== null && <> · {dispatchNote}</>}
           {highlighted && (
             <span className="ml-2 rounded-full bg-brand/10 px-1.5 py-0.5 text-[10px] font-medium text-brand">
               just submitted
@@ -86,6 +99,13 @@ export function RunRow({
             className="text-xs font-medium text-brand hover:underline"
           >
             Report →
+          </Link>
+        ) : discovered && audit.scope === "site" ? (
+          <Link
+            href={`/audits/${audit.audit_id}/pages`}
+            className="text-xs font-medium text-brand hover:underline"
+          >
+            Choose pages →
           </Link>
         ) : (
           <span className="text-xs text-muted-foreground">—</span>

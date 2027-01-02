@@ -220,6 +220,34 @@ async def finish_audit(
     return bool(cast(CursorResult[Any], result).rowcount)
 
 
+async def finish_discovery(session: AsyncSession, *, audit_id: uuid.UUID, worker_id: str) -> bool:
+    """Park a claimed site run once discovery finished: waiting for the operator's selection.
+
+    Not a terminal write: the row has no report and the run is not over, so `finished_at` stays
+    None and no lease is kept. Fenced on the worker id like `finish_audit` — a stale attempt must
+    not overwrite a row another worker has since claimed and parked.
+    """
+    if not lifecycle.can_transition(lifecycle.RUNNING, lifecycle.DISCOVERED):
+        return False
+    result = await session.execute(
+        update(Audit)
+        .where(
+            Audit.id == audit_id,
+            Audit.worker_id == worker_id,
+            Audit.status == lifecycle.RUNNING,
+        )
+        .values(
+            status=lifecycle.DISCOVERED,
+            stage=None,
+            worker_id=None,
+            lease_expires_at=None,
+            pages_count=0,
+            error=None,
+        )
+    )
+    return bool(cast(CursorResult[Any], result).rowcount)
+
+
 async def claim_audit(
     session: AsyncSession, *, worker_id: str, lease_s: int
 ) -> tuple[uuid.UUID, str] | None:
@@ -384,6 +412,13 @@ async def request_cancel(session: AsyncSession, audit_id: uuid.UUID) -> Audit | 
         audit.finished_at = datetime.now(UTC)
         audit.error = "cancelled before it started"
         audit.stage = None
+    elif audit.status == lifecycle.DISCOVERED:
+        # Waiting for a person, not a worker: nobody would ever read `cancel_requested`, so a
+        # discovered site run is cancelled at once, like a queued one.
+        lifecycle.ensure_transition(audit.status, lifecycle.CANCELLED)
+        audit.status = lifecycle.CANCELLED
+        audit.finished_at = datetime.now(UTC)
+        audit.error = "cancelled before pages were selected"
     else:
         audit.cancel_requested = True
     await session.commit()
@@ -435,8 +470,8 @@ PAGE_SCOPE = "page"
 def page_scope_only() -> ColumnElement[bool]:
     """SQL predicate: the rows that are page audits.
 
-    A dispatch row (`scope: "sitemap"`) is a batch, not a page, and it has no report; a row
-    written before `scope` existed reads as a page audit, which is what it was.
+    A dispatch row (`scope: "sitemap"` or `scope: "site"`) is a batch, not a page, and it has no
+    report; a row written before `scope` existed reads as a page audit, which is what it was.
     """
     return func.coalesce(Audit.config["scope"].as_string(), PAGE_SCOPE) == PAGE_SCOPE
 
@@ -447,10 +482,10 @@ async def latest_audit_per_url(session: AsyncSession) -> Sequence[Audit]:
     The site views merge URL variants (trailing slash, query) in Python, so the number of
     rows they transfer follows pages, not runs.
 
-    Dispatch rows (`scope: "sitemap"`) are left out: they carry no report, and a dispatch
-    recorded for the same URL as a page audit would otherwise become that page's newest row
-    and hide the report it was measured with. A row written before `scope` existed reads as a
-    page audit.
+    Dispatch rows (`scope: "sitemap"` or `scope: "site"`) are left out: they carry no report, and
+    a dispatch recorded for the same URL as a page audit would otherwise become that page's
+    newest row and hide the report it was measured with. A row written before `scope` existed
+    reads as a page audit.
     """
     result = await session.execute(
         select(Audit)

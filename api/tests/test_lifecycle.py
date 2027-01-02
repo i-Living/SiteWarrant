@@ -8,10 +8,13 @@ from app import lifecycle
     [
         (lifecycle.QUEUED, lifecycle.RUNNING),
         (lifecycle.QUEUED, lifecycle.CANCELLED),
+        (lifecycle.RUNNING, lifecycle.DISCOVERED),
         (lifecycle.RUNNING, lifecycle.COMPLETED),
         (lifecycle.RUNNING, lifecycle.PARTIAL),
         (lifecycle.RUNNING, lifecycle.FAILED),
         (lifecycle.RUNNING, lifecycle.CANCELLED),
+        (lifecycle.DISCOVERED, lifecycle.COMPLETED),
+        (lifecycle.DISCOVERED, lifecycle.CANCELLED),
     ],
 )
 def test_the_life_cycle_allows_the_moves_an_audit_makes(current: str, new: str) -> None:
@@ -24,6 +27,9 @@ def test_the_life_cycle_allows_the_moves_an_audit_makes(current: str, new: str) 
     [
         (lifecycle.QUEUED, lifecycle.COMPLETED),
         (lifecycle.QUEUED, lifecycle.FAILED),
+        (lifecycle.QUEUED, lifecycle.DISCOVERED),
+        (lifecycle.DISCOVERED, lifecycle.RUNNING),
+        (lifecycle.DISCOVERED, lifecycle.FAILED),
         (lifecycle.COMPLETED, lifecycle.RUNNING),
         (lifecycle.CANCELLED, lifecycle.COMPLETED),
         (lifecycle.FAILED, lifecycle.PARTIAL),
@@ -47,3 +53,4 @@ def test_terminal_states_are_the_ones_with_no_exit() -> None:
         assert lifecycle.is_terminal(status)
     assert not lifecycle.is_terminal(lifecycle.QUEUED)
     assert not lifecycle.is_terminal(lifecycle.RUNNING)
+    assert not lifecycle.is_terminal(lifecycle.DISCOVERED)

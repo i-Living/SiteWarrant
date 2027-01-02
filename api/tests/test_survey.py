@@ -17,7 +17,15 @@ from app.core.report import (
     RootCauseOut,
     SummaryOut,
 )
-from app.survey import merge_agents, merge_reports, select_sitemap_pages
+from app.survey import (
+    PageCandidate,
+    limit_candidates,
+    mark_recommended,
+    merge_agents,
+    merge_reports,
+    section_of,
+    select_sitemap_pages,
+)
 
 
 def finding(*, page_key: str, rule_id: str = "SEO-H1", severity: str = "major") -> FindingOut:
@@ -234,6 +242,7 @@ def test_two_spellings_of_one_sitemap_page_are_one_audit() -> None:
 def test_the_api_accepts_a_sitemap_scope_and_caps_it_at_fifty_pages() -> None:
     assert AuditRequest(url="https://example.test/").scope == "page"
     assert AuditRequest(url="https://example.test/", scope="sitemap", max_pages=50).max_pages == 50
+    assert AuditRequest(url="https://example.test/", scope="site", max_pages=10).scope == "site"
     with pytest.raises(ValidationError):
         AuditRequest(url="https://example.test/", scope="sitemap", max_pages=51)
     with pytest.raises(ValidationError):
@@ -286,3 +295,77 @@ async def test_a_sitemap_that_never_answers_is_a_failed_run(
             allowed_private_hosts=frozenset({"example.test"}),
             deadline_s=0.05,
         )
+
+
+def candidate(url: str, *, source: str = "link", template: str | None = None) -> PageCandidate:
+    from app.core.urls import page_key
+    from app.crawl.templates import template_pattern
+
+    return PageCandidate(
+        url=url,
+        page_key=page_key(url),
+        template=template or template_pattern(url),
+        source=source,  # type: ignore[arg-type]
+    )
+
+
+def test_the_recommended_selection_starts_at_the_submitted_page_and_spares_templates() -> None:
+    """Two pages per template, start page first, capped — the same shape `select_pages` uses."""
+    pages = [
+        candidate("https://example.test/blog/1.html"),
+        candidate("https://example.test/blog/2.html"),
+        candidate("https://example.test/blog/3.html"),
+        candidate("https://example.test/about.html"),
+        candidate("https://example.test/", source="start"),
+    ]
+
+    marked = mark_recommended(pages, max_pages=3)
+
+    recommended = {page.url for page in marked if page.recommended}
+    assert recommended == {
+        "https://example.test/",
+        "https://example.test/blog/1.html",
+        "https://example.test/blog/2.html",
+    }
+
+
+def test_no_recommendation_exceeds_the_run_cap() -> None:
+    pages = [candidate(f"https://example.test/p{i}.html") for i in range(10)]
+
+    marked = mark_recommended(pages, max_pages=4)
+
+    assert sum(1 for page in marked if page.recommended) == 4
+
+
+def test_candidates_are_balanced_across_sections_instead_of_taking_the_first_family() -> None:
+    """A sitemap lists its families in order; the candidate list must not be only the first one."""
+    pages = (
+        [candidate("https://example.test/", source="start")]
+        + [candidate(f"https://example.test/news/{index}") for index in range(1, 11)]
+        + [candidate(f"https://example.test/games/{index}") for index in range(1, 6)]
+        + [candidate(f"https://example.test/nick{index}") for index in range(1, 4)]
+    )
+
+    limited = limit_candidates(pages, max_candidates=6, per_template=2, per_section=3)
+
+    sections = [section_of(page.url) for page in limited]
+    assert limited[0].url == "https://example.test/"
+    assert len(limited) == 6
+    assert sections.count("/news") == 2, "a template cap keeps news from taking the list"
+    assert set(sections) == {"/", "/news", "/games", "/*"}
+
+
+def test_a_single_family_cannot_fill_the_candidate_list() -> None:
+    pages = [candidate(f"https://example.test/news/{index}") for index in range(1, 21)]
+
+    limited = limit_candidates(pages, max_candidates=10, per_template=20, per_section=4)
+
+    assert len(limited) == 4
+
+
+def test_single_segment_routes_share_one_bucket() -> None:
+    """A thousand profile pages at `/nickname` are one route family, not a thousand sections."""
+    assert section_of("https://example.test/") == "/"
+    assert section_of("https://example.test/Nikichar") == "/*"
+    assert section_of("https://example.test/news/18888") == "/news"
+    assert section_of("https://example.test/Games/dota") == "/games"
